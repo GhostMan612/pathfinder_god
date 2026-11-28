@@ -17,6 +17,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Protocol
 
+try:
+    import sqlite_vec
+except ImportError:
+    sqlite_vec = None
+
 from .chunker import chunk_rule
 from .model import (
     ChunkRecord,
@@ -45,6 +50,40 @@ def _source_stamp(source: Path) -> str:
     if not parts or parts[0][0] != source.name:
         raise SemanticSpineError("Source rules database is unavailable")
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _load_vec(conn: sqlite3.Connection) -> bool:
+    if sqlite_vec is None:
+        return False
+    try:
+        conn.enable_load_extension(True)
+        sqlite_vec.load(conn)
+        conn.enable_load_extension(False)
+        return True
+    except Exception:
+        try:
+            conn.enable_load_extension(False)
+        except Exception:
+            pass
+        return False
+
+
+def _ensure_vec_index(conn: sqlite3.Connection, dimensions: int) -> bool:
+    if not _load_vec(conn):
+        return False
+    try:
+        conn.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vectors USING vec0(embedding float[{dimensions}])"
+        )
+        count = conn.execute("SELECT COUNT(*) FROM chunk_vectors").fetchone()[0]
+        if count == 0:
+            conn.execute(
+                "INSERT INTO chunk_vectors(rowid, embedding) SELECT rowid, embedding FROM entries"
+            )
+            conn.commit()
+        return True
+    except (sqlite3.Error, ValueError):
+        return False
 
 
 class SemanticStore:
@@ -274,6 +313,7 @@ class SemanticStore:
                 dst.executemany("INSERT INTO manifest VALUES (?,?)", final_manifest.items())
                 dst.execute("CREATE INDEX IF NOT EXISTS idx_entries_system ON entries(system)")
                 dst.execute("CREATE INDEX IF NOT EXISTS idx_entries_parent ON entries(parent_id)")
+                _ensure_vec_index(dst, dimensions)
                 dst.commit()
                 checked = dst.execute("PRAGMA integrity_check").fetchone()[0]
                 if checked != "ok":
@@ -311,14 +351,87 @@ class SemanticStore:
 
         results: list[RankedRule] = []
         with closing(self._readonly(self.index_path)) as conn:
+            try:
+                vec_ready = _ensure_vec_index(conn, dimensions)
+            except Exception:
+                vec_ready = False
             for system in preferred:
                 remaining = limit - len(results)
                 if remaining <= 0:
                     break
-                results.extend(
-                    self._system_candidates(conn, system, needle, dimensions, remaining)
-                )
+                if vec_ready:
+                    try:
+                        candidates = self._vec_candidates(
+                            conn, needle, dimensions, remaining, system
+                        )
+                    except Exception:
+                        candidates = []
+                    if not candidates:
+                        candidates = self._system_candidates(
+                            conn, system, needle, dimensions, remaining
+                        )
+                else:
+                    candidates = self._system_candidates(
+                        conn, system, needle, dimensions, remaining
+                    )
+                results.extend(candidates)
         return results[:limit]
+
+    @staticmethod
+    def _vec_candidates(
+        conn: sqlite3.Connection,
+        needle: tuple[float, ...],
+        dimensions: int,
+        limit: int,
+        system: str,
+    ) -> list[RankedRule]:
+        if not _load_vec(conn) or sqlite_vec is None:
+            return []
+        query_vector = sqlite_vec.serialize_float32(list(needle))
+        candidates = max(limit * 4, limit)
+        rows = conn.execute(
+            "SELECT rowid, distance FROM chunk_vectors WHERE embedding MATCH ? "
+            "AND k = ? ORDER BY distance",
+            (query_vector, candidates),
+        ).fetchall()
+        best_by_parent: dict[str, tuple[float, sqlite3.Row]] = {}
+        for rowid, distance in rows:
+            entry = conn.execute(
+                "SELECT parent_id, system, category, name, source_book, chunk_index, "
+                "total_chunks, content FROM entries WHERE rowid = ?",
+                (rowid,),
+            ).fetchone()
+            if entry is None or str(entry[1] or "") != system:
+                continue
+            score = 1.0 - (float(distance) ** 2) / 2.0
+            parent_id = str(entry[0])
+            if parent_id not in best_by_parent or score > best_by_parent[parent_id][0]:
+                best_by_parent[parent_id] = (score, entry)
+        ranked = heapq.nlargest(
+            limit,
+            best_by_parent.values(),
+            key=lambda item: (
+                item[0],
+                item[1][4] != "Unknown Source",
+                item[1][3].casefold(),
+            ),
+        )
+        return [
+            RankedRule(
+                record=RuleRecord(
+                    system=str(row[1] or ""),
+                    category=str(row[2] or ""),
+                    name=str(row[3] or ""),
+                    source_book=str(row[4] or ""),
+                    content=str(row[7] or ""),
+                ),
+                score=score,
+                chunk_index=int(row[5] or 0),
+                total_chunks=int(row[6] or 1),
+                chunk_text=str(row[7] or ""),
+            )
+            for score, row in ranked
+        ]
 
     @staticmethod
     def _system_candidates(

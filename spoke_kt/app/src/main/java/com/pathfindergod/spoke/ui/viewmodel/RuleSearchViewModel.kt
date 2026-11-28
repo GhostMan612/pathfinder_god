@@ -5,6 +5,7 @@
 
 package com.pathfindergod.spoke.ui.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pathfindergod.spoke.data.local.RuleFtsEntity
@@ -61,7 +62,7 @@ class RuleSearchViewModel(
             } catch (e: java.util.concurrent.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // A bad query must never take the process down with it.
+                Log.w("RuleSearch", "query failed", e)
                 _state.value = _state.value.copy(results = emptyList(), isLoading = false)
             }
         }

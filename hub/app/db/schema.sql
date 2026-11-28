@@ -409,3 +409,43 @@ CREATE TRIGGER IF NOT EXISTS sessions_fts_update AFTER UPDATE ON sessions BEGIN
   INSERT INTO sessions_fts(rowid, summary, facts_json, raw_log)
   VALUES (new.id, new.summary, new.facts_json, new.raw_log);
 END;
+
+CREATE TABLE IF NOT EXISTS homebrew_entities (
+    id TEXT PRIMARY KEY,
+    system TEXT NOT NULL CHECK (system IN ('1E', '2E')),
+    category TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    level INTEGER,
+    rarity TEXT NOT NULL DEFAULT 'common',
+    source_book TEXT NOT NULL DEFAULT 'Homebrew',
+    license TEXT NOT NULL DEFAULT 'HOMEBREW',
+    is_remaster INTEGER NOT NULL DEFAULT 1 CHECK (is_remaster IN (0, 1)),
+    mechanics_json TEXT NOT NULL DEFAULT '{}',
+    raw_text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS homebrew_traits (
+    entity_id TEXT NOT NULL REFERENCES homebrew_entities(id) ON DELETE CASCADE,
+    trait TEXT NOT NULL,
+    PRIMARY KEY (entity_id, trait)
+);
+
+CREATE TABLE IF NOT EXISTS campaign_rule_overrides (
+    campaign_id TEXT NOT NULL,
+    target_entity_id TEXT NOT NULL,
+    override_mode TEXT NOT NULL CHECK (override_mode IN ('REPLACE', 'PATCH', 'DISABLE')),
+    homebrew_entity_id TEXT REFERENCES homebrew_entities(id) ON DELETE SET NULL,
+    patch_json TEXT,
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, target_entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_hb_sys_cat ON homebrew_entities(system, category, level);
+CREATE INDEX IF NOT EXISTS idx_hb_name_nocase ON homebrew_entities(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_hb_traits ON homebrew_traits(trait);
+CREATE INDEX IF NOT EXISTS idx_cro_campaign ON campaign_rule_overrides(campaign_id);

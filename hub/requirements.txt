@@ -20,6 +20,7 @@ pysqlite3==0.6.0
 pytest==9.1.1
 pytest-asyncio==1.4.0
 PyYAML==6.0.3
+sqlite-vec==0.1.9
 Requests==2.34.2
 SQLAlchemy==2.0.54
 starlette==1.6.0

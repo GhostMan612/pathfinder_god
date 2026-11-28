@@ -1,7 +1,5 @@
-// ============================================================
 // As Above, So Below. As Within, So Without.
 // The Future Dictates the Past and the Past is Always Present.
-// ============================================================
 
 package com.pathfindergod.spoke.data.local
 
@@ -154,20 +152,18 @@ class RoomMigrationSafetyTest {
 
     @Test
     fun rulesDatabaseVersionMismatchFailsLoudlyInsteadOfWipingRules() {
-        val first = RulesDatabase.open(context, name = RULES_DB)
-        try {
-            first.openHelper.writableDatabase.execSQL(
-                "INSERT INTO rules (rowid, name, raw_content, system, category, source_book) " +
-                    "VALUES (1, 'Synthetic Rule', 'Synthetic text.', '2E', 'rule', 'Synthetic Book')",
+        SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(RULES_DB), null).use { db ->
+            db.execSQL(
+                "CREATE TABLE entities (id TEXT PRIMARY KEY, system TEXT, category TEXT, " +
+                    "name TEXT, source_book TEXT, raw_text TEXT)",
             )
-        } finally {
-            first.close()
+            db.execSQL(
+                "INSERT INTO entities (id, system, category, name, source_book, raw_text) " +
+                    "VALUES ('2E:rule:synthetic', '2E', 'rule', 'Synthetic Rule', " +
+                    "'Synthetic Book', 'Synthetic text.')",
+            )
+            db.version = 3
         }
-        SQLiteDatabase.openDatabase(
-            context.getDatabasePath(RULES_DB).path,
-            null,
-            SQLiteDatabase.OPEN_READWRITE,
-        ).use { it.version = 2 }
 
         val second = RulesDatabase.open(context, name = RULES_DB)
         try {
@@ -175,7 +171,7 @@ class RoomMigrationSafetyTest {
         } finally {
             second.close()
         }
-        assertEquals(1, countRows(RULES_DB, "rules"))
+        assertEquals(1, countRows(RULES_DB, "entities"))
     }
 
     private fun countRows(name: String, table: String): Int =

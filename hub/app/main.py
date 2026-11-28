@@ -35,6 +35,7 @@ from app.api.security import (
 )
 from app.config import settings
 from app.db.repository import CampaignRepository
+from app.routers import homebrew
 
 
 @asynccontextmanager
@@ -42,6 +43,9 @@ async def lifespan(app: FastAPI):
     import logging
 
     CampaignRepository(str(settings.data_dir / "campaign.db"))
+    from app.db.homebrew_repo import ensure_homebrew_schema
+
+    ensure_homebrew_schema(settings.data_dir / "campaign.db")
     if settings.host in ("0.0.0.0", "::", "[::]", "*") and not (settings.api_key_sha256 or "").strip():
         logging.getLogger(__name__).warning(
             "Hub binds %s:%s without PFGOD_API_KEY_SHA256 — any LAN host can reach unauthenticated routes",
@@ -134,6 +138,7 @@ def create_app() -> FastAPI:
     app.include_router(stage.router)
     app.include_router(face.router)
     app.include_router(voice.router)
+    app.include_router(homebrew.router)
 
     # loot.router was registered twice (lines 80 and 88). FastAPI emitted
     #   UserWarning: Duplicate Operation ID generate_loot_generate_loot_post
