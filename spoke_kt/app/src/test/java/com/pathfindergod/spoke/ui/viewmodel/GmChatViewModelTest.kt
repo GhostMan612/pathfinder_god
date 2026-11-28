@@ -5,6 +5,7 @@
 
 package com.pathfindergod.spoke.ui.viewmodel
 
+import com.pathfindergod.spoke.R
 import com.pathfindergod.spoke.data.network.AskRequest
 import com.pathfindergod.spoke.data.network.AskResponse
 import com.pathfindergod.spoke.data.network.BuildCharacterRequest
@@ -37,6 +38,7 @@ import com.pathfindergod.spoke.data.network.SummarizeRequest
 import com.pathfindergod.spoke.data.network.SummarizeResponse
 import com.pathfindergod.spoke.data.network.TurnRequest
 import com.pathfindergod.spoke.data.network.TurnResponse
+import com.pathfindergod.spoke.ui.strings.UiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -239,6 +241,23 @@ class GmChatViewModelTest {
                 ),
             ),
         ),
+    )
+
+    private fun processorResult(): TurnResponse = TurnResponse(
+        campaignId = 1,
+        turnNum = 1,
+        narration = "You slip past the guard.",
+        diceRolls = emptyList(),
+        hpChanges = emptyList(),
+        conditions = emptyList(),
+        location = "SAMPLE HALL",
+        phase = "exploration",
+        round = 1,
+        activeCombatant = null,
+        choices = emptyList(),
+        seed = 42,
+        source = "llm",
+        kind = "skill",
     )
 
     @Test
@@ -567,6 +586,111 @@ class GmChatViewModelTest {
         assertNull(api.lastTurnRequest)
         assertFalse(vm.state.value.isBusy)
         assertTrue(vm.state.value.error != null)
+    }
+
+    @Test
+    fun `status frame keeps the turn busy then end clears the thinking state`() {
+        val stream = FakeProcessorStream(
+            listOf(
+                StreamEvent(type = "start", turnNum = 1),
+                StreamEvent(type = "status"),
+                StreamEvent(type = "end", result = processorResult()),
+            ),
+        )
+        val vm = GmChatViewModel(
+            api = FakeHubApi(),
+            streamClient = stream,
+            resumeSink = FakeResumeSink(),
+            streamUrlProvider = { "ws://127.0.0.1:8000/stream" },
+            dispatcher = Dispatchers.Unconfined,
+        )
+
+        vm.takeTurn("I attempt a stealth check", seed = 42)
+
+        assertFalse(vm.state.value.isBusy)
+        assertFalse(vm.state.value.isThinking)
+        assertNull(vm.state.value.error)
+        assertEquals("You slip past the guard.", vm.state.value.entries.single().narration)
+    }
+
+    @Test
+    fun `socket drop after status reports the slow hub message`() {
+        val api = FakeHubApi()
+        val stream = object : GmProcessorStreamSource {
+            override fun streamTurn(
+                url: String,
+                campaignId: Int,
+                action: String,
+                actor: String,
+                seed: Int?,
+            ): Flow<StreamEvent> = flow { throw IllegalStateException("closed") }
+
+            override fun streamTurn(
+                url: String,
+                campaignId: Int,
+                action: String,
+                actor: String,
+                seed: Int?,
+                supportsProcessors: Boolean,
+            ): Flow<StreamEvent> = flow {
+                emit(StreamEvent(type = "start", turnNum = 1))
+                emit(StreamEvent(type = "status"))
+                throw IllegalStateException("socket closed")
+            }
+        }
+        val vm = GmChatViewModel(
+            api = api,
+            streamClient = stream,
+            resumeSink = FakeResumeSink(),
+            streamUrlProvider = { "ws://127.0.0.1:8000/stream" },
+            dispatcher = Dispatchers.Unconfined,
+        )
+
+        vm.takeTurn("I attempt a stealth check", seed = 42)
+
+        val error = vm.state.value.error
+        assertTrue(error is UiText.Resource)
+        assertEquals(R.string.gm_slow_hub, (error as UiText.Resource).resId)
+        assertNull(api.lastTurnRequest)
+        assertFalse(vm.state.value.isBusy)
+    }
+
+    @Test
+    fun `socket drop before status keeps the generic unreachable message`() {
+        val stream = object : GmProcessorStreamSource {
+            override fun streamTurn(
+                url: String,
+                campaignId: Int,
+                action: String,
+                actor: String,
+                seed: Int?,
+            ): Flow<StreamEvent> = flow { throw IllegalStateException("closed") }
+
+            override fun streamTurn(
+                url: String,
+                campaignId: Int,
+                action: String,
+                actor: String,
+                seed: Int?,
+                supportsProcessors: Boolean,
+            ): Flow<StreamEvent> = flow {
+                emit(StreamEvent(type = "start", turnNum = 1))
+                throw IllegalStateException("socket closed")
+            }
+        }
+        val vm = GmChatViewModel(
+            api = FakeHubApi(),
+            streamClient = stream,
+            resumeSink = FakeResumeSink(),
+            streamUrlProvider = { "ws://127.0.0.1:8000/stream" },
+            dispatcher = Dispatchers.Unconfined,
+        )
+
+        vm.takeTurn("I attempt a stealth check", seed = 42)
+
+        val error = vm.state.value.error
+        assertTrue(error is UiText.Resource)
+        assertEquals(R.string.gm_chat_failed, (error as UiText.Resource).resId)
     }
 
     @Test

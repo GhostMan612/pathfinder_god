@@ -94,6 +94,7 @@ data class GmChatUiState(
     val isBusy: Boolean = false,
     val error: UiText? = null,
     val pendingProcessor: GmProcessorUi? = null,
+    val isThinking: Boolean = false,
 )
 
 class GmChatViewModel(
@@ -173,10 +174,12 @@ class GmChatViewModel(
             entries = _state.value.entries + initial,
             isBusy = true,
             error = null,
+            isThinking = false,
         )
         val processorsEnabled = resumeSink != null && streamClient is GmProcessorStreamSource
         viewModelScope.launch(dispatcher) {
             var completed = false
+            var sawStatus = false
             var wsErrorText: String? = null
             try {
                 val stream = if (streamClient is GmProcessorStreamSource && processorsEnabled) {
@@ -241,6 +244,10 @@ class GmChatViewModel(
                                 }
                             }
                         }
+                        "status" -> {
+                            sawStatus = true
+                            _state.value = _state.value.copy(isThinking = true)
+                        }
                         "end" -> {
                             val result = event.result
                             if (result != null) {
@@ -250,7 +257,10 @@ class GmChatViewModel(
                                     current.copy(isStreaming = false)
                                 }
                             }
-                            _state.value = _state.value.copy(pendingProcessor = null)
+                            _state.value = _state.value.copy(
+                                pendingProcessor = null,
+                                isThinking = false,
+                            )
                             completed = true
                         }
                         "processor_state" -> {
@@ -265,6 +275,7 @@ class GmChatViewModel(
                                 _state.value = _state.value.copy(
                                     pendingProcessor = null,
                                     isBusy = false,
+                                    isThinking = false,
                                     error = event.message?.let { UiText.Message(it) }
                                         ?: UiText.Resource(R.string.gm_chat_failed),
                                 )
@@ -286,8 +297,13 @@ class GmChatViewModel(
                     _state.value = _state.value.copy(
                         pendingProcessor = null,
                         isBusy = false,
-                        error = wsErrorText?.takeIf { it.isNotBlank() }?.let { UiText.Message(it) }
-                            ?: UiText.Resource(R.string.gm_chat_failed),
+                        isThinking = false,
+                        error = if (sawStatus) {
+                            UiText.Resource(R.string.gm_slow_hub)
+                        } else {
+                            wsErrorText?.takeIf { it.isNotBlank() }?.let { UiText.Message(it) }
+                                ?: UiText.Resource(R.string.gm_chat_failed)
+                        },
                     )
                     return@launch
                 }

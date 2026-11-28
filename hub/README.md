@@ -38,6 +38,11 @@ announces `_pathfindergod._tcp` over mDNS so the phone finds it automatically
 
 Settings live in `hub/.env` (see `.env.example`, `PFGOD_*` keys) — never commit it.
 
+The Hub reaches Ollama at `http://127.0.0.1:11450` (`config.py` default). Do not
+override it with `11434` in a local `.env`; if your daemon uses another port, set
+`PFGOD_OLLAMA_HOST` in the environment (environment variables win over `.env`) and
+verify with `curl.exe http://127.0.0.1:11450/api/tags`.
+
 ### Running with Release HTTPS (TLS)
 
 Release Android builds enforce HTTPS with public key pinning. To serve TLS from the Hub:

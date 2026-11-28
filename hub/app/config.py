@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     ollama_num_predict: int = 1200  # room for full character JSON + bio
     ollama_temperature: float = 0.3
     ollama_timeout_s: float = 600.0
+    llm_turn_budget_s: float = 30.0  # total LLM phase budget for one solo turn
 
     # --- LLM gateway / queue ---
     # One resident model on the laptop: the semaphore serializes generations.

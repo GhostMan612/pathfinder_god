@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -301,6 +302,24 @@ def test_ws_opted_in_turn_pauses_then_resumes_deterministically(ws_client: TestC
     assert end_event["result"]["processor_choice"] == {"skill": "Stealth", "dc": 12}
 
 
+def test_ws_turn_emits_narrating_status_before_end(ws_client: TestClient) -> None:
+    cid = _create_ws_campaign(ws_client, "SAMPLE STATUS CAMPAIGN")
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json({"campaign_id": cid, "action": "I look around", "seed": 7})
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") in ("end", "error"):
+                break
+
+    types = [event["type"] for event in events]
+    assert "status" in types
+    assert types.index("status") < types.index("end")
+    status = next(event for event in events if event["type"] == "status")
+    assert status["stage"] == "narrating"
+
+
 def test_ws_turn_without_opt_in_never_pauses(ws_client: TestClient) -> None:
     cid = _create_ws_campaign(ws_client, "SAMPLE NO OPT IN CAMPAIGN")
     events: list[dict] = []
@@ -444,6 +463,55 @@ def test_ws_resume_timeout_emits_error_then_fallback_end(
     assert error_index < types.index("end")
     assert types[-1] == "end"
     assert events[-1]["result"]["processor_choice"] is None
+
+
+def test_ws_stalled_llm_ends_with_fallback_and_matches_rest(
+    ws_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import ask as ask_module
+    from app.llm.ollama_client import OllamaClient
+
+    ws_cid = _create_ws_campaign(ws_client, "SAMPLE WS STALL CAMPAIGN")
+    rest_cid = _create_ws_campaign(ws_client, "SAMPLE REST STALL CAMPAIGN")
+
+    async def hang(self, prompt: str = "", **kwargs) -> str:
+        await asyncio.sleep(3600)
+        return ""
+
+    monkeypatch.setattr(OllamaClient, "generate", hang)
+    real_build = ask_module.build_solo_loop
+
+    def build_with_short_budget(repo):
+        loop = real_build(repo)
+        loop._settings = loop._settings.model_copy(update={"llm_turn_budget_s": 0.3})
+        return loop
+
+    monkeypatch.setattr(ask_module, "build_solo_loop", build_with_short_budget)
+
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json({"campaign_id": ws_cid, "action": "I look around", "seed": 42})
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") in ("end", "error", "resume_error"):
+                break
+
+    types = [event["type"] for event in events]
+    assert "status" in types
+    assert types[-1] == "end"
+    assert "resume_error" not in types
+    ws_result = events[-1]["result"]
+    assert ws_result["source"] == "fallback"
+
+    rest_response = ws_client.post(
+        f"/campaign/{rest_cid}/turn", json={"action": "I look around", "seed": 42}
+    )
+    assert rest_response.status_code == 200
+    rest_result = rest_response.json()
+    assert ws_result["dice_rolls"] == rest_result["dice_rolls"]
+    assert ws_result["hp_changes"] == rest_result["hp_changes"]
+    assert ws_result["seed"] == rest_result["seed"]
 
 
 def test_ws_turn_auth_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

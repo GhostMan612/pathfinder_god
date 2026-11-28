@@ -52,3 +52,43 @@ Template: `decisions/decision-template.md`.
 - **Reason:** Each default was recorded in the spec before approval, so deferring no longer leaves an unanswerable question; the additive union and WS-only scope keep old clients and the REST contract untouched, and the hub-declared-only rule preserves the invariant that the local model never resolves dice or HP.
 - **Supersedes:** none
 - **Signature:** Glenn / opencode/hy4-flash-free / 2026-11-28T14:53:07Z
+
+## D-0006 — 2026-11-28 — Glenn
+
+- **Artifact / gate:** artifact-chain/intent/hub-ollama-host-idle-window.md, Plan gate
+- **Question:** Accept the Hub Ollama host / client idle-window follow-up intent and advance it to the spec stage?
+- **Previous decision:** None — first decision for this change. The intent was DRAFT and no spec existed.
+- **New decision:** Yes ("go"). Intent accepted, with the correction that `hub/.env` is gitignored and `config.py:49` already defaults to `127.0.0.1:11450`; the drift is a stale local override plus a daemon listening on 11450 while docs describe a 11434 listener mapped to 11450. Acceptance authorizes the spec stage only, not implementation. Device evidence from the BLU B160V smoke (modal → typed resume → dice/Turn 3, zero exceptions, no final `end` within the client window) is the governing problem statement.
+- **Reason:** The typed-resume-token protocol itself passed hermetic tests and worked on hardware up to the final frame; the remaining gap is endpoint/config hygiene plus long-turn transport behavior. The scope is transport/config only — dice, HP, the processor contract, and the REST contract stay untouched.
+- **Supersedes:** none
+- **Signature:** Glenn / opencode/hy4-flash-free / 2026-11-28T16:32:19Z
+
+## D-0007 — 2026-11-28 — Glenn
+
+- **Artifact / gate:** artifact-chain/spec/hub-ollama-host-idle-window.md, Design gate
+- **Question:** Approve the Hub Ollama host / idle-window spec and advance it to the plan stage with the recorded defaults?
+- **Previous decision:** None — first decision for this spec. It was DRAFT and explicitly not buildable.
+- **New decision:** Yes. Spec approved with D1 = correct the gitignored local `.env` and reconcile docs, no tracked default change; D2 = additive `status` frame before narration; D3 = keep the 60s read timeout unless a recorded measurement justifies R7; D4 = distinct "GM stopped responding" wording after a status; D5 = record the smoke model rather than changing the default. Hermetic tests (R3/R8/R10) and the BLU B160V final-`end` smoke (R9) are non-negotiable. Approval authorizes the plan stage only; a plan and review are still required before implementation, and no commit or push happens without Glenn's explicit say-so.
+- **Reason:** The config default is already correct, so fixing the local override and docs is the smallest change; the status frame is additive and old clients ignore it; raising timeouts without evidence would mask a dead Hub.
+- **Supersedes:** none
+- **Signature:** Glenn / opencode/hy4-flash-free / 2026-11-28T16:37:58Z
+
+## D-0008 — 2026-11-28 — Glenn
+
+- **Artifact / gate:** artifact-chain/intent/llm-generation-bound.md, Plan gate
+- **Question:** Accept the LLM generation-bound intent and advance it to the spec stage?
+- **Previous decision:** None — first decision for this change. The intent was DRAFT and no spec existed.
+- **New decision:** Yes. Intent accepted: a solo turn gets a bounded LLM phase that falls back to the existing deterministic outcome and template narration so `end` is always emitted; Workstation WS probe isolated the stall to the Hub's LLM call, not the client transport. The recorded defaults (15s per attempt, 2 attempts, 30s total; enforcement in the solo-turn LLM calls; a `PFGOD_LLM_TURN_BUDGET_S` setting; no new frame; warning logs with elapsed time) stand as written. Acceptance authorizes the spec stage only, not implementation.
+- **Reason:** The previous work order proved the status frame and pause/resume protocol on hardware, but an unbounded three-attempt JSON build against a 600s gateway timeout left the final `end` unobserved. Bounding generation is the smallest change that makes the already-existing fallback reachable; it does not touch dice, HP, the REST contract, or the WS timeout decision already closed by D-0007.
+- **Supersedes:** none
+- **Signature:** Glenn / opencode/hy4-flash-free / 2026-11-28T17:48:31Z
+
+## D-0009 — 2026-11-28 — Glenn
+
+- **Artifact / gate:** artifact-chain/spec/llm-generation-bound.md, Design gate
+- **Question:** Approve the LLM generation-bound spec and advance it to the plan stage with the recorded defaults?
+- **Previous decision:** None — first decision for this spec. It was DRAFT and explicitly not buildable.
+- **New decision:** Yes. Spec approved with D1 = 15s per attempt / 2 attempts / 30s total; D2 = enforcement in the solo-turn LLM calls with `asyncio.wait_for`, shared by REST and WS; D3 = one `PFGOD_LLM_TURN_BUDGET_S` setting; D4 = no new frame, `status` then `end` with fallback narration; D5 = warning logs with attempt count and elapsed time. A5 (dice/HP parity), A6 (healthy LLM still answers) and A8 (BLU B160V final `end`) are non-negotiable. Approval authorizes the plan stage only; a plan and review are required before implementation, and no commit or push happens without Glenn's say-so.
+- **Reason:** The defaults match the workstation probe evidence, and scoping the bound to the solo-turn path avoids changing the global gateway, the WS timeout decision in D-0007, or the default model. The existing template fallback makes a bounded failure a non-event for game state.
+- **Supersedes:** none
+- **Signature:** Glenn / opencode/hy4-flash-free / 2026-11-28T17:49:42Z

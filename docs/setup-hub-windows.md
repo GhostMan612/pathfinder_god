@@ -15,7 +15,9 @@ Your laptop is CPU-only, so we use **small** local models.
 ## 1. Install the model (the local LLM engine)
 
 ```powershell
-# Ollama listens on 0.0.0.0:11434; the hub talks to it on 127.0.0.1:11450
+# The hub reaches Ollama at 127.0.0.1:11450 (the config.py default)
+# Environment variables win over hub/.env; verify with: curl.exe http://127.0.0.1:11450/api/tags
+# If your daemon listens on another port, set PFGOD_OLLAMA_HOST explicitly.
 ollama pull phi4-mini        # ~3.8B, the default (5-7 tok/s on i5)
 ollama pull qwen2.5:3b       # optional: better tool-calling (8-11 tok/s Q4)
 ```

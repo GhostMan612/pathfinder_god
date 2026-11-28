@@ -160,7 +160,9 @@ fun GmChatScreen(
 
         if (state.isBusy) {
             GodStatusText(
-                text = stringResource(R.string.gm_streaming),
+                text = stringResource(
+                    if (state.isThinking) R.string.gm_thinking else R.string.gm_streaming
+                ),
                 modifier = Modifier.padding(top = Spacing.xs),
             )
         }

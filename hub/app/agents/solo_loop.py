@@ -797,8 +797,10 @@ class SoloLoop:
             if encounter_result.get("stage") is not None:
                 await _emit_turn_event(emit, encounter_result["stage"])
 
+        deadline = asyncio.get_running_loop().time() + self._settings.llm_turn_budget_s
+        await _emit_turn_event(emit, {"type": "status", "stage": "narrating"})
         outcome, outcome_source = await self._structured_outcome(
-            campaign_id, action, kind, state, combatants, quests, chronicle
+            campaign_id, action, kind, state, combatants, quests, chronicle, deadline=deadline
         )
         # ── Post-outcome phase, one transaction ──
         # The LLM outcome can only refine an unplaced turn, complete a
@@ -902,7 +904,15 @@ class SoloLoop:
 
         # ── Narration ──
         narration = await self._narrate_turn(
-            campaign_id, action, kind, outcome, dice_rolls, hp_changes, notes, state
+            campaign_id,
+            action,
+            kind,
+            outcome,
+            dice_rolls,
+            hp_changes,
+            notes,
+            state,
+            deadline=deadline,
         )
         source = outcome_source if outcome_source == "llm" else "fallback"
         # Narration itself came from the LLM whenever it answered; the
@@ -2032,6 +2042,7 @@ class SoloLoop:
         combatants: list[Any],
         quests: list[Any],
         chronicle: str,
+        deadline: float | None = None,
     ) -> tuple[TurnOutcomeModel | None, str]:
         """Ask the LLM for a structured turn outcome; deterministic on failure."""
         prompt = (
@@ -2060,15 +2071,30 @@ class SoloLoop:
                 return [f"Schema validation failed: {exc}"]
             return []
 
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + self._settings.llm_turn_budget_s
+        remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+        started = asyncio.get_running_loop().time()
         try:
-            outcome = await generate_validated_json(
-                self.llm,
-                prompt=prompt,
-                model=self._settings.model_for("builders"),
-                temperature=0.3,
-                num_predict=800,
-                validate=_validate,
+            outcome = await asyncio.wait_for(
+                generate_validated_json(
+                    self.llm,
+                    prompt=prompt,
+                    model=self._settings.model_for("builders"),
+                    temperature=0.3,
+                    num_predict=800,
+                    validate=_validate,
+                    max_attempts=2,
+                    attempt_timeout_s=min(15.0, remaining),
+                ),
+                timeout=remaining,
             )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Solo turn outcome LLM timed out after %.2fs",
+                asyncio.get_running_loop().time() - started,
+            )
+            return None, "fallback"
         except Exception as exc:
             logger.warning("Solo turn outcome LLM failed: %s", exc)
             return None, "fallback"
@@ -2086,6 +2112,7 @@ class SoloLoop:
         hp_changes: list[dict],
         notes: list[str],
         state: Any,
+        deadline: float | None = None,
     ) -> str:
         hint = outcome.narration_hint if outcome is not None else ""
         prompt = (
@@ -2098,10 +2125,22 @@ class SoloLoop:
             "Narrate in 2-4 sentences, second person, then end by asking "
             "what the hero does next."
         )
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + self._settings.llm_turn_budget_s
+        remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+        started = asyncio.get_running_loop().time()
         try:
-            text = await self._generate_narration(prompt, campaign_id)
+            text = await asyncio.wait_for(
+                self._generate_narration(prompt, campaign_id),
+                timeout=remaining,
+            )
             if text and text.strip():
                 return text.strip()
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Solo turn narration timed out after %.2fs",
+                asyncio.get_running_loop().time() - started,
+            )
         except Exception as exc:
             logger.warning("Solo turn narration failed: %s", exc)
         if hp_changes:

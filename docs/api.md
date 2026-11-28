@@ -196,10 +196,18 @@ Event order and shapes:
 {type: "hp", hp_changes[]}
 {type: "encounter", encounter, activated, instant, note}  # when detected
 {type: "conditions", conditions[]}
+{type: "status", stage: "narrating"}  # before the LLM narration phase
 {type: "narration", text}*          # sentence chunks
 {type: "end", result: TurnResult}   # result.encounter mirrors the frame
 | {type: "error", message}
 ```
+
+The `status` frame is additive and is emitted on opted-in and non-opted-in
+turns alike; clients that do not recognise it ignore it. It marks the start of
+the LLM phase so a slow local model is not mistaken for a dead Hub. That phase
+is bounded by `PFGOD_LLM_TURN_BUDGET_S` (default 30s): a stalled or failing
+local model falls back to deterministic narration and the turn still ends with
+`end`; no new frame type is introduced for the fallback.
 
 The resolver, RNG, and persisted state are identical to
 `POST /campaign/{campaign_id}/turn`. A non-opted-in connection remains an

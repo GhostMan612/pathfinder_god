@@ -25,6 +25,7 @@ any more.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -59,6 +60,7 @@ async def generate_validated_json(
     num_predict: int,
     validate: Callable[[Any], list[str]] | None = None,
     max_attempts: int = MAX_ATTEMPTS,
+    attempt_timeout_s: float | None = None,
 ) -> JsonBuildOutcome:
     """Generate JSON with the LLM, retrying with the error fed back.
 
@@ -79,12 +81,17 @@ async def generate_validated_json(
     for attempt in range(1, max_attempts + 1):
         attempts = attempt
         try:
-            raw = await llm.generate(
+            generation = llm.generate(
                 prompt=current_prompt,
                 model=model,
                 temperature=temperature,
                 num_predict=num_predict,
                 format="json",
+            )
+            raw = (
+                await asyncio.wait_for(generation, timeout=attempt_timeout_s)
+                if attempt_timeout_s is not None
+                else await generation
             )
         except Exception as exc:  # LLM down / timeout: retry, then report.
             errors.append(f"LLM generation failed: {exc}")
