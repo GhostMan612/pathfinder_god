@@ -43,6 +43,16 @@ data class StreamTurnRequest(
     val action: String,
     val actor: String = "player",
     val seed: Int? = null,
+    @SerialName("supports_processors") val supportsProcessors: Boolean = false,
+)
+
+@Serializable
+data class StreamResumeRequest(
+    val type: String = "resume",
+    @SerialName("schema_version") val schemaVersion: Int = 1,
+    @SerialName("resume_token") val resumeToken: String,
+    @SerialName("resume_kind") val resumeKind: String,
+    val payload: Map<String, JsonElement> = emptyMap(),
 )
 
 @Serializable
@@ -62,6 +72,11 @@ data class StreamEvent(
     @SerialName("hp_changes") val hpChanges: List<Map<String, JsonElement>> = emptyList(),
     val conditions: List<Map<String, JsonElement>> = emptyList(),
     val result: TurnResponse? = null,
+    @SerialName("schema_version") val schemaVersion: Int? = null,
+    @SerialName("resume_token") val resumeToken: String? = null,
+    @SerialName("resume_kind") val resumeKind: String? = null,
+    val payload: Map<String, JsonElement> = emptyMap(),
+    val code: String? = null,
 )
 
 fun interface GmStreamSource {
@@ -74,10 +89,26 @@ fun interface GmStreamSource {
     ): Flow<StreamEvent>
 }
 
+interface GmProcessorStreamSource : GmStreamSource {
+    fun streamTurn(
+        url: String,
+        campaignId: Int,
+        action: String,
+        actor: String,
+        seed: Int?,
+        supportsProcessors: Boolean,
+    ): Flow<StreamEvent>
+}
+
+interface GmResumeSink {
+    fun sendResume(request: StreamResumeRequest): Boolean
+    fun close(code: Int = 1000, reason: String = "resume rejected")
+}
+
 class HubWebSocketClient(
     private val client: OkHttpClient? = null,
     private val vault: CredentialVault? = null,
-) : GmStreamSource {
+) : GmProcessorStreamSource, GmResumeSink {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     @Volatile
@@ -154,6 +185,15 @@ class HubWebSocketClient(
         action: String,
         actor: String,
         seed: Int?,
+    ): Flow<StreamEvent> = streamTurn(url, campaignId, action, actor, seed, supportsProcessors = false)
+
+    override fun streamTurn(
+        url: String,
+        campaignId: Int,
+        action: String,
+        actor: String,
+        seed: Int?,
+        supportsProcessors: Boolean,
     ): Flow<StreamEvent> = callbackFlow {
         val okHttp = resolveClient()
         val activeVault = vault ?: SpokeCredentialVault.instanceOrNull()
@@ -173,6 +213,7 @@ class HubWebSocketClient(
                         action = action,
                         actor = actor,
                         seed = seed,
+                        supportsProcessors = supportsProcessors,
                     ),
                 )
                 webSocket.send(payload)
@@ -223,10 +264,17 @@ class HubWebSocketClient(
         return active.send(text)
     }
 
-    fun close(code: Int = 1000, reason: String = "done") {
+    override fun sendResume(request: StreamResumeRequest): Boolean {
+        val active = socket ?: return false
+        return active.send(json.encodeToString(StreamResumeRequest.serializer(), request))
+    }
+
+    override fun close(code: Int, reason: String) {
         socket?.close(code, reason)
         socket = null
     }
+
+    fun close() = close(1000, "done")
 
     fun shutdown() {
         close()

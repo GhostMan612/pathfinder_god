@@ -199,6 +199,43 @@ async def test_turn_is_deterministic_for_a_fixed_seed(tmp_path: Path) -> None:
     assert first.dice_rolls[0]["notation"] == "d20"
 
 
+async def test_paused_resumed_turn_matches_direct_choice_for_fixed_seed(tmp_path: Path) -> None:
+    choice = {"skill": "Stealth", "dc": 12}
+
+    direct = _make_loop(tmp_path / "direct.db")
+    created_direct = await direct.create_campaign("SAMPLE CAMPAIGN", premise="A quiet valley.")
+    direct_result = await direct.take_turn(
+        created_direct["campaign_id"], "I search the room for traps", seed=42, choice=choice
+    )
+
+    paused = _make_loop(tmp_path / "paused.db")
+    created_paused = await paused.create_campaign("SAMPLE CAMPAIGN", premise="A quiet valley.")
+    events: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+
+    async def pause(campaign_id: int, turn_num: int) -> dict:
+        assert [event["type"] for event in events] == ["start"]
+        assert turn_num == 1
+        return choice
+
+    paused_result = await paused.take_turn(
+        created_paused["campaign_id"],
+        "I search the room for traps",
+        seed=42,
+        emit=emit,
+        pause=pause,
+    )
+
+    assert events[-1]["type"] == "end"
+    assert paused_result.to_dict() == direct_result.to_dict()
+    assert paused_result.processor_choice == choice
+    direct_turns = direct.repo.get_recent_turns(created_direct["campaign_id"])
+    paused_turns = paused.repo.get_recent_turns(created_paused["campaign_id"])
+    assert [turn.narration for turn in paused_turns] == [turn.narration for turn in direct_turns]
+
+
 async def test_turn_with_llm_down_still_resolves_deterministically(tmp_path: Path) -> None:
     loop = _make_loop(tmp_path / "campaign.db", llm=FakeLLM(fail=True))
     created = await loop.create_campaign("SAMPLE CAMPAIGN", premise="A quiet valley.")

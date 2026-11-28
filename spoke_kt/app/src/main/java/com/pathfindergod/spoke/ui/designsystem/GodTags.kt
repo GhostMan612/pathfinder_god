@@ -121,8 +121,11 @@ object GodTags {
     const val GM_SEND_TURN = "pg:gm:send:turn"
     const val GM_SEND_ASK = "pg:gm:send:ask"
     const val GM_STATUS = "pg:gm:status"
+    const val GM_PROCESSOR_DIALOG = "pg:gm:processor:dialog"
+    const val GM_PROCESSOR_SUBMIT = "pg:gm:processor:submit"
 
     fun gmChoice(index: Int): String = "pg:gm:choice:$index"
+    fun gmProcessorOption(index: Int): String = "pg:gm:processor:option:$index"
 
     fun settingsToggle(key: String): String = "pg:settings:toggle:$key"
     fun settingsTrack(key: String): String = "pg:settings:track:$key"

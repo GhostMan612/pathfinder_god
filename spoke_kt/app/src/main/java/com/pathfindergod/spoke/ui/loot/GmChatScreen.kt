@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,9 +81,11 @@ internal fun rememberGmChatViewModel(): GmChatViewModel {
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
     val delegate = remember {
+        val socket = HubWebSocketClient()
         GmChatViewModel(
             api = HubApiFactory.get(prefs.restUrl()),
-            streamClient = HubWebSocketClient(),
+            streamClient = socket,
+            resumeSink = socket,
             streamUrlProvider = { prefs.streamUrl() },
             onCampaignSelected = { prefs.setSelectedCampaignId(it) },
         )
@@ -138,9 +141,14 @@ fun GmChatScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
+    var selectedOption by rememberSaveable { mutableStateOf(0) }
+    val pendingToken = state.pendingProcessor?.token
 
     LaunchedEffect(Unit) {
         viewModel.refreshCampaignState()
+    }
+    LaunchedEffect(pendingToken) {
+        selectedOption = 0
     }
 
     Column(
@@ -278,6 +286,57 @@ fun GmChatScreen(
                         input = ""
                         viewModel.ask(query)
                     }
+                },
+            )
+        }
+
+        state.pendingProcessor?.let { pending ->
+            AlertDialog(
+                onDismissRequest = {},
+                title = {
+                    Text(
+                        text = stringResource(R.string.gm_processor_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GoldAccent,
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(GodTags.GM_PROCESSOR_DIALOG),
+                    ) {
+                        Text(
+                            text = pending.prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                        )
+                        pending.options.forEachIndexed { index, option ->
+                            GodChip(
+                                label = option.label,
+                                selected = selectedOption == index,
+                                onClick = { selectedOption = index },
+                                onClickLabel = stringResource(
+                                    R.string.a11y_gm_processor_option,
+                                    option.label,
+                                ),
+                                testTag = GodTags.gmProcessorOption(index),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = Spacing.xs),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    GodPrimaryButton(
+                        text = stringResource(R.string.gm_processor_submit),
+                        onClick = { viewModel.submitProcessor(selectedOption) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = pending.options.isNotEmpty(),
+                        onClickLabel = stringResource(R.string.a11y_gm_processor_submit),
+                        testTag = GodTags.GM_PROCESSOR_SUBMIT,
+                    )
                 },
             )
         }

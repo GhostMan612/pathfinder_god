@@ -253,6 +253,199 @@ def test_ws_turn_missing_campaign_returns_error(ws_client: TestClient) -> None:
     assert "no campaign 99999" in events[0]["message"]
 
 
+def _create_ws_campaign(ws_client: TestClient, name: str) -> int:
+    res = ws_client.post(
+        "/campaign/create",
+        json={"name": name, "premise": "Test premise", "hero_prompt": "A fighter"},
+    )
+    assert res.status_code == 200
+    return res.json()["campaign_id"]
+
+
+def test_ws_opted_in_turn_pauses_then_resumes_deterministically(ws_client: TestClient) -> None:
+    cid = _create_ws_campaign(ws_client, "SAMPLE PAUSE CAMPAIGN")
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json(
+            {
+                "type": "turn",
+                "campaign_id": cid,
+                "action": "I attempt a stealth check",
+                "seed": 42,
+                "supports_processors": True,
+            }
+        )
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") == "processor_state":
+                ws.send_json(
+                    {
+                        "type": "resume",
+                        "resume_token": msg["resume_token"],
+                        "resume_kind": msg["resume_kind"],
+                        "payload": {"skill": "Stealth", "dc": 12},
+                    }
+                )
+            if msg.get("type") in ("end", "error", "resume_error"):
+                break
+
+    types = [event["type"] for event in events]
+    assert types[0] == "start"
+    assert "processor_state" in types
+    assert types[-1] == "end"
+    declaration = next(event for event in events if event["type"] == "processor_state")
+    assert declaration["schema_version"] == 1
+    assert declaration["resume_kind"] == "skill_check"
+    end_event = events[-1]
+    assert end_event["result"]["processor_choice"] == {"skill": "Stealth", "dc": 12}
+
+
+def test_ws_turn_without_opt_in_never_pauses(ws_client: TestClient) -> None:
+    cid = _create_ws_campaign(ws_client, "SAMPLE NO OPT IN CAMPAIGN")
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json(
+            {
+                "type": "turn",
+                "campaign_id": cid,
+                "action": "I attempt a stealth check",
+                "seed": 42,
+            }
+        )
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") in ("end", "error"):
+                break
+
+    types = [event["type"] for event in events]
+    assert "processor_state" not in types
+    assert types[-1] == "end"
+    assert events[-1]["result"]["processor_choice"] is None
+
+
+def test_ws_invalid_resume_payload_leaves_turn_unrecorded(ws_client: TestClient) -> None:
+    cid = _create_ws_campaign(ws_client, "SAMPLE BAD RESUME CAMPAIGN")
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json(
+            {
+                "campaign_id": cid,
+                "action": "I attempt a stealth check",
+                "seed": 42,
+                "supports_processors": True,
+            }
+        )
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") == "processor_state":
+                ws.send_json(
+                    {
+                        "type": "resume",
+                        "resume_token": msg["resume_token"],
+                        "resume_kind": msg["resume_kind"],
+                        "payload": {"skill": "", "dc": 0},
+                    }
+                )
+            if msg.get("type") in ("resume_error", "end", "error"):
+                break
+
+    assert events[-1]["type"] == "resume_error"
+    assert events[-1]["code"] == "invalid_resume"
+    assert not any(event["type"] == "end" for event in events)
+    state = ws_client.get(f"/campaign/{cid}/state").json()
+    assert state["recent_turns"] == []
+
+
+def test_ws_resume_token_from_another_campaign_is_rejected(ws_client: TestClient) -> None:
+    first = _create_ws_campaign(ws_client, "SAMPLE TOKEN SOURCE CAMPAIGN")
+    second = _create_ws_campaign(ws_client, "SAMPLE TOKEN TARGET CAMPAIGN")
+    token: str | None = None
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json(
+            {
+                "campaign_id": first,
+                "action": "I attempt a stealth check",
+                "supports_processors": True,
+            }
+        )
+        while True:
+            msg = ws.receive_json()
+            if msg.get("type") == "processor_state":
+                token = msg["resume_token"]
+                ws.send_json(
+                    {
+                        "type": "resume",
+                        "resume_token": token,
+                        "resume_kind": msg["resume_kind"],
+                        "payload": {"skill": "Stealth", "dc": 12},
+                    }
+                )
+            if msg.get("type") in ("end", "error", "resume_error"):
+                break
+    assert token is not None
+
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json(
+            {
+                "campaign_id": second,
+                "action": "I attempt a stealth check",
+                "supports_processors": True,
+            }
+        )
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") == "processor_state":
+                ws.send_json(
+                    {
+                        "type": "resume",
+                        "resume_token": token,
+                        "resume_kind": msg["resume_kind"],
+                        "payload": {"skill": "Stealth", "dc": 12},
+                    }
+                )
+            if msg.get("type") in ("resume_error", "end", "error"):
+                break
+
+    assert events[-1]["type"] == "resume_error"
+    assert events[-1]["code"] == "invalid_resume"
+
+
+def test_ws_resume_timeout_emits_error_then_fallback_end(
+    ws_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import ask as ask_module
+
+    monkeypatch.setattr(ask_module, "RESUME_WAIT_SECONDS", 0.02)
+    cid = _create_ws_campaign(ws_client, "SAMPLE TIMEOUT CAMPAIGN")
+    events: list[dict] = []
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+        ws.send_json(
+            {
+                "campaign_id": cid,
+                "action": "I attempt a stealth check",
+                "seed": 42,
+                "supports_processors": True,
+            }
+        )
+        while True:
+            msg = ws.receive_json()
+            events.append(msg)
+            if msg.get("type") in ("end", "error"):
+                break
+
+    types = [event["type"] for event in events]
+    error_index = types.index("resume_error")
+    assert events[error_index]["code"] == "timeout"
+    assert error_index < types.index("end")
+    assert types[-1] == "end"
+    assert events[-1]["result"]["processor_choice"] is None
+
+
 def test_ws_turn_auth_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from app import main
 

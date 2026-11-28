@@ -9,10 +9,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pathfindergod.spoke.R
 import com.pathfindergod.spoke.data.network.AskRequest
+import com.pathfindergod.spoke.data.network.GmProcessorStreamSource
+import com.pathfindergod.spoke.data.network.GmResumeSink
 import com.pathfindergod.spoke.data.network.GmStreamSource
 import com.pathfindergod.spoke.data.network.HubApi
 import com.pathfindergod.spoke.data.network.TurnRequest
 import com.pathfindergod.spoke.data.network.TurnResponse
+import com.pathfindergod.spoke.data.network.StreamEvent
+import com.pathfindergod.spoke.data.network.StreamResumeRequest
 import com.pathfindergod.spoke.ui.strings.UiText
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
@@ -71,12 +75,25 @@ data class GmChatEntry(
     val isStreaming: Boolean = false,
 )
 
+data class GmProcessorOptionUi(
+    val label: String,
+    val payload: Map<String, JsonElement>,
+)
+
+data class GmProcessorUi(
+    val token: String,
+    val kind: String,
+    val prompt: String,
+    val options: List<GmProcessorOptionUi>,
+)
+
 data class GmChatUiState(
     val campaignState: GmCampaignStateUi = GmCampaignStateUi(),
     val entries: List<GmChatEntry> = emptyList(),
     val activeChoices: List<String> = emptyList(),
     val isBusy: Boolean = false,
     val error: UiText? = null,
+    val pendingProcessor: GmProcessorUi? = null,
 )
 
 class GmChatViewModel(
@@ -85,6 +102,7 @@ class GmChatViewModel(
     private val streamUrlProvider: () -> String,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val onCampaignSelected: (Int) -> Unit = {},
+    private val resumeSink: GmResumeSink? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(GmChatUiState())
     val state: StateFlow<GmChatUiState> = _state.asStateFlow()
@@ -156,17 +174,30 @@ class GmChatViewModel(
             isBusy = true,
             error = null,
         )
+        val processorsEnabled = resumeSink != null && streamClient is GmProcessorStreamSource
         viewModelScope.launch(dispatcher) {
             var completed = false
             var wsErrorText: String? = null
             try {
-                streamClient.streamTurn(
-                    url = streamUrlProvider(),
-                    campaignId = campaignId,
-                    action = trimmed,
-                    actor = "player",
-                    seed = seed,
-                ).collect { event ->
+                val stream = if (streamClient is GmProcessorStreamSource && processorsEnabled) {
+                    streamClient.streamTurn(
+                        url = streamUrlProvider(),
+                        campaignId = campaignId,
+                        action = trimmed,
+                        actor = "player",
+                        seed = seed,
+                        supportsProcessors = true,
+                    )
+                } else {
+                    streamClient.streamTurn(
+                        url = streamUrlProvider(),
+                        campaignId = campaignId,
+                        action = trimmed,
+                        actor = "player",
+                        seed = seed,
+                    )
+                }
+                stream.collect { event ->
                     when (event.type) {
                         "start" -> {
                             updateEntry(entryId) { current ->
@@ -219,7 +250,26 @@ class GmChatViewModel(
                                     current.copy(isStreaming = false)
                                 }
                             }
+                            _state.value = _state.value.copy(pendingProcessor = null)
                             completed = true
+                        }
+                        "processor_state" -> {
+                            parseProcessor(event)?.let { pending ->
+                                _state.value = _state.value.copy(pendingProcessor = pending)
+                            }
+                        }
+                        "resume_error" -> {
+                            if (event.code == "timeout") {
+                                _state.value = _state.value.copy(pendingProcessor = null)
+                            } else {
+                                _state.value = _state.value.copy(
+                                    pendingProcessor = null,
+                                    isBusy = false,
+                                    error = event.message?.let { UiText.Message(it) }
+                                        ?: UiText.Resource(R.string.gm_chat_failed),
+                                )
+                                resumeSink?.close()
+                            }
                         }
                         "error" -> {
                             wsErrorText = event.message
@@ -231,6 +281,16 @@ class GmChatViewModel(
             }
 
             if (!completed) {
+                if (processorsEnabled) {
+                    removeIfEmpty(entryId)
+                    _state.value = _state.value.copy(
+                        pendingProcessor = null,
+                        isBusy = false,
+                        error = wsErrorText?.takeIf { it.isNotBlank() }?.let { UiText.Message(it) }
+                            ?: UiText.Resource(R.string.gm_chat_failed),
+                    )
+                    return@launch
+                }
                 try {
                     val restResult = api.takeSoloTurn(
                         campaignId = campaignId,
@@ -299,6 +359,73 @@ class GmChatViewModel(
 
     fun clearError() {
         _state.value = _state.value.copy(error = null)
+    }
+
+    fun submitProcessor(index: Int) {
+        val pending = _state.value.pendingProcessor ?: return
+        val option = pending.options.getOrNull(index) ?: return
+        val sink = resumeSink ?: return
+        sink.sendResume(
+            StreamResumeRequest(
+                resumeToken = pending.token,
+                resumeKind = pending.kind,
+                payload = option.payload,
+            )
+        )
+        _state.value = _state.value.copy(pendingProcessor = null)
+    }
+
+    private fun parseProcessor(event: StreamEvent): GmProcessorUi? {
+        val token = event.resumeToken ?: return null
+        val kind = event.resumeKind ?: return null
+        if (kind !in PROCESSOR_KINDS) return null
+        val prompt = event.payload["prompt"]?.let(::renderString).orEmpty()
+            .ifBlank { "Choose an option." }
+        val options = (event.payload["options"] as? JsonArray).orEmpty().mapNotNull { element ->
+            val fields = element as? Map<*, *> ?: return@mapNotNull null
+            fun text(name: String) = (fields[name] as? JsonElement)?.let(::renderString).orEmpty()
+            fun number(name: String) = (fields[name] as? JsonElement)?.let(::renderInt)
+            when (kind) {
+                "skill_check" -> {
+                    val skill = text("skill")
+                    val dc = number("dc") ?: 15
+                    if (skill.isBlank()) {
+                        null
+                    } else {
+                        GmProcessorOptionUi(
+                            label = "$skill DC $dc",
+                            payload = mapOf(
+                                "skill" to JsonPrimitive(skill),
+                                "dc" to JsonPrimitive(dc),
+                            ),
+                        )
+                    }
+                }
+                "spell_slot" -> {
+                    val rank = number("slot_rank") ?: 1
+                    val slot = number("slot_index") ?: 1
+                    GmProcessorOptionUi(
+                        label = "Rank $rank slot $slot",
+                        payload = mapOf(
+                            "slot_rank" to JsonPrimitive(rank),
+                            "slot_index" to JsonPrimitive(slot),
+                        ),
+                    )
+                }
+                else -> {
+                    val itemId = text("item_id")
+                    if (itemId.isBlank()) {
+                        null
+                    } else {
+                        GmProcessorOptionUi(
+                            label = text("name").ifBlank { itemId },
+                            payload = mapOf("item_id" to JsonPrimitive(itemId)),
+                        )
+                    }
+                }
+            }
+        }
+        return if (options.isEmpty()) null else GmProcessorUi(token, kind, prompt, options)
     }
 
     private fun applyTurnResponse(entryId: String, result: TurnResponse) {
@@ -410,4 +537,8 @@ class GmChatViewModel(
 
     private fun renderInt(element: JsonElement): Int? =
         (element as? JsonPrimitive)?.intOrNull
+
+    companion object {
+        private val PROCESSOR_KINDS = setOf("skill_check", "spell_slot", "inventory_pick")
+    }
 }

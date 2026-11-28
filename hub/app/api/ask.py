@@ -8,12 +8,21 @@ Ask/Stream endpoints — GM Q&A with WebSocket streaming.
 """
 
 
+import asyncio
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 
+from app.agents.processors import (
+    RESUME_WAIT_SECONDS,
+    ProcessorState,
+    ResumeRequest,
+    declare_processor,
+    get_token_store,
+    parse_resume_payload,
+)
 from app.agents.solo_loop import SoloLoop
 from app.api.campaign import build_solo_loop
 from app.api.deps import get_repo
@@ -77,7 +86,7 @@ async def ask_endpoint(
 # ──────────────────────────────────────────────────────────────
 
 class StreamEvent(BaseModel):
-    type: str  # start | chunk | encounter_stage | end | error
+    type: str  # start | chunk | encounter_stage | end | error | processor_state | resume_error
     backend: str | None = None
     mode: str | None = None
     edition: str | None = None
@@ -87,6 +96,11 @@ class StreamEvent(BaseModel):
     encounter_id: int | None = None
     kind: str | None = None
     scene: dict | None = None
+    schema_version: int | None = None
+    resume_token: str | None = None
+    resume_kind: str | None = None
+    payload: dict[str, Any] | None = None
+    code: str | None = None
 
 
 class SoloTurnStreamRequest(BaseModel):
@@ -94,6 +108,11 @@ class SoloTurnStreamRequest(BaseModel):
     action: str = Field(..., min_length=1, max_length=1000)
     actor: str = "player"
     seed: int | None = None
+    supports_processors: bool = False
+
+
+class ProcessorResumeAborted(Exception):
+    pass
 
 
 stream_router = APIRouter(tags=["gm"])
@@ -136,6 +155,74 @@ async def stream_endpoint(
             async def _emit_turn_ws(event: dict) -> None:
                 await websocket.send_json(event)
 
+            async def _pause_turn(
+                campaign_id: int, turn_num: int
+            ) -> dict[str, Any] | None:
+                declaration: ProcessorState | None = declare_processor(
+                    campaign_id, turn_req.action, repo, turn_num=turn_num
+                )
+                if declaration is None:
+                    return None
+                await _emit_turn_ws(
+                    StreamEvent(
+                        type="processor_state",
+                        schema_version=declaration.schema_version,
+                        resume_token=declaration.resume_token,
+                        resume_kind=declaration.resume_kind,
+                        payload=declaration.payload,
+                    ).model_dump()
+                )
+                try:
+                    raw = await asyncio.wait_for(
+                        websocket.receive_json(), timeout=RESUME_WAIT_SECONDS
+                    )
+                except (asyncio.TimeoutError, WebSocketDisconnect):
+                    await _emit_turn_ws(
+                        StreamEvent(
+                            type="resume_error",
+                            code="timeout",
+                            message="Resume timed out.",
+                        ).model_dump()
+                    )
+                    return None
+                if not websocket_authorized(websocket):
+                    await _emit_turn_ws(
+                        StreamEvent(
+                            type="resume_error",
+                            code="invalid_resume",
+                            message="Unauthorized.",
+                        ).model_dump()
+                    )
+                    raise ProcessorResumeAborted()
+                try:
+                    request = ResumeRequest.model_validate(raw)
+                    payload = parse_resume_payload(request.resume_kind, request.payload)
+                except (ValidationError, ValueError):
+                    await _emit_turn_ws(
+                        StreamEvent(
+                            type="resume_error",
+                            code="invalid_resume",
+                            message="Invalid resume payload.",
+                        ).model_dump()
+                    )
+                    raise ProcessorResumeAborted()
+                accepted = get_token_store().consume(
+                    request.resume_token,
+                    campaign_id,
+                    turn_num,
+                    request.resume_kind,
+                )
+                if not accepted:
+                    await _emit_turn_ws(
+                        StreamEvent(
+                            type="resume_error",
+                            code="invalid_resume",
+                            message="Invalid resume token.",
+                        ).model_dump()
+                    )
+                    raise ProcessorResumeAborted()
+                return payload.model_dump(mode="python")
+
             try:
                 await solo_loop.take_turn(
                     turn_req.campaign_id,
@@ -143,7 +230,10 @@ async def stream_endpoint(
                     actor=turn_req.actor,
                     seed=turn_req.seed,
                     emit=_emit_turn_ws,
+                    pause=_pause_turn if turn_req.supports_processors else None,
                 )
+            except ProcessorResumeAborted:
+                return
             except ValueError as exc:
                 await websocket.send_json(
                     StreamEvent(type="error", message=str(exc)).model_dump()

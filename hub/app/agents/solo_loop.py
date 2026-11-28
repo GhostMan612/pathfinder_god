@@ -57,6 +57,7 @@ from app.llm.ollama_client import OllamaClient
 logger = logging.getLogger(__name__)
 
 TurnEmitter = Callable[[dict[str, Any]], Awaitable[None]]
+ProcessorPause = Callable[[int, int], Awaitable[dict[str, Any] | None]]
 
 
 async def _emit_turn_event(
@@ -236,6 +237,7 @@ class TurnResult:
     source: str  # "llm" | "fallback"
     kind: str = "other"
     encounter: dict | None = None
+    processor_choice: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -255,6 +257,7 @@ class TurnResult:
             "source": self.source,
             "kind": self.kind,
             "encounter": self.encounter,
+            "processor_choice": self.processor_choice,
         }
 
 
@@ -667,11 +670,19 @@ class SoloLoop:
         actor: str = "player",
         seed: int | None = None,
         emit: TurnEmitter | None = None,
+        pause: ProcessorPause | None = None,
+        choice: dict[str, Any] | None = None,
     ) -> TurnResult:
         """Resolve one player action, serialized with other state changes."""
         async with _campaign_turn_lock(campaign_id):
             return await self._take_turn_locked(
-                campaign_id, action, actor=actor, seed=seed, emit=emit
+                campaign_id,
+                action,
+                actor=actor,
+                seed=seed,
+                emit=emit,
+                pause=pause,
+                choice=choice,
             )
 
     async def _take_turn_locked(
@@ -681,6 +692,8 @@ class SoloLoop:
         actor: str = "player",
         seed: int | None = None,
         emit: TurnEmitter | None = None,
+        pause: ProcessorPause | None = None,
+        choice: dict[str, Any] | None = None,
     ) -> TurnResult:
         if not self.repo.campaign_exists(campaign_id):
             raise ValueError(f"no campaign {campaign_id}")
@@ -700,6 +713,11 @@ class SoloLoop:
                 "round": state.round_num,
             },
         )
+
+        if pause is not None:
+            paused_choice = await pause(campaign_id, turn_num)
+            if paused_choice is not None:
+                choice = paused_choice
 
         party = self.repo.get_party(campaign_id)
         combatants = self.repo.get_combatants(campaign_id, active_only=True)
@@ -757,6 +775,7 @@ class SoloLoop:
                 dice_rolls,
                 hp_changes,
                 notes,
+                choice=choice,
             )
 
         # ── LLM structured outcome (proposal only) ──
@@ -813,6 +832,7 @@ class SoloLoop:
                             dice_rolls,
                             hp_changes,
                             notes,
+                            choice=choice,
                         )
                         if refined_target and not target_name:
                             target_name = refined_target
@@ -967,6 +987,7 @@ class SoloLoop:
                 if encounter_result is not None
                 else None
             ),
+            processor_choice=choice,
         )
         for chunk in _narration_chunks(narration):
             await _emit_turn_event(emit, {"type": "narration", "text": chunk})
@@ -1713,6 +1734,7 @@ class SoloLoop:
         dice_rolls: list[dict],
         hp_changes: list[dict],
         notes: list[str],
+        choice: dict[str, Any] | None = None,
     ) -> tuple[str | None, Any]:
         """Run the deterministic resolver for one action kind.
 
@@ -1731,7 +1753,7 @@ class SoloLoop:
             if hp_change:
                 hp_changes.append(hp_change)
         elif kind == "skill":
-            self._resolve_skill(action, rng, dice_rolls, notes)
+            self._resolve_skill(action, rng, dice_rolls, notes, choice=choice)
         elif kind == "rest":
             self._resolve_rest(campaign_id, rng, dice_rolls, hp_changes, notes)
         elif kind == "move":
@@ -1831,8 +1853,17 @@ class SoloLoop:
         rng: random.Random,
         dice_rolls: list[dict],
         notes: list[str],
+        choice: dict[str, Any] | None = None,
     ) -> None:
-        self._roll_skill_check(rng, dice_rolls, notes)
+        dc = SKILL_CHECK_DC
+        label = "Skill check"
+        if choice is not None:
+            try:
+                dc = int(choice.get("dc") or SKILL_CHECK_DC)
+            except (TypeError, ValueError):
+                dc = SKILL_CHECK_DC
+            label = str(choice.get("skill") or label)[:60]
+        self._roll_skill_check(rng, dice_rolls, notes, dc=dc, label=label)
 
     def _resolve_rest(
         self,

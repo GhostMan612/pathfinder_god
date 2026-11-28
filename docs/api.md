@@ -175,15 +175,18 @@ the answer; clients should clear partial text). 15s ping keeps Android Doze away
 ### Solo turn frames (same `/stream` socket)
 
 A solo campaign turn uses the same WebSocket instead of a separate
-`/campaign/ws/{id}` route. Send one turn frame:
+`/campaign/ws/{id}` route. Send a turn frame:
 
 ```json
-{"campaign_id": 1, "action": "I search the altar", "actor": "player", "seed": 123}
+{"type": "turn", "campaign_id": 1, "action": "I search the altar", "actor": "player", "seed": 123}
 ```
 
 `type: "turn"` is accepted as a marker, but `campaign_id` + `action` are the
 required fields. `actor` defaults to `"player"`; `seed` is optional and makes
-resolution reproducible.
+resolution reproducible. `supports_processors` defaults to `false`; an old
+client sends no flag and is never paused. An opted-in client sends
+`"supports_processors": true` and may then answer one structured pause with a
+second frame (see below).
 
 Event order and shapes:
 
@@ -199,10 +202,51 @@ Event order and shapes:
 ```
 
 The resolver, RNG, and persisted state are identical to
-`POST /campaign/{campaign_id}/turn`; the socket is an observer sink, so a dropped
-client does not abort or partially apply the turn. When an API key is configured,
-turn frames require `X-API-Key`, `Authorization: Bearer ...`, or `?api_key=...`.
-Ask frames remain backward-compatible with keyless local installs.
+`POST /campaign/{campaign_id}/turn`. A non-opted-in connection remains an
+observer sink: a dropped client does not abort or partially apply the turn. An
+opted-in turn can instead be held open waiting for a structured resume; the
+hub bounds that wait at 290 seconds and then resolves deterministically without
+a choice. When an API key is configured, turn frames and every resume frame
+require `X-API-Key`, `Authorization: Bearer ...`, or `?api_key=...`. Ask frames
+remain backward-compatible with keyless local installs.
+
+### Typed pause / resume (opt-in only)
+
+When `supports_processors: true` is sent and the action declares a recognized
+processor, the hub emits a pause before deterministic resolution:
+
+```json
+{"type": "processor_state", "schema_version": 1,
+ "resume_token": "<opaque>", "resume_kind": "skill_check",
+ "payload": {"prompt": "Choose a skill and DC.",
+             "options": [{"skill": "Stealth", "dc": 12}]}}
+```
+
+`resume_kind` is one of `skill_check`, `spell_slot`, `inventory_pick`. Option
+shapes are `skill` + `dc`, `slot_rank` + `slot_index`, and `item_id` + `name`
+respectively. All options come from hub state; the model never invents the
+schema or parses a free-text answer. Answer on the same socket:
+
+```json
+{"type": "resume", "schema_version": 1, "resume_token": "<opaque>",
+ "resume_kind": "skill_check", "payload": {"skill": "Stealth", "dc": 12}}
+```
+
+The hub re-checks the API key, validates the payload against the declared
+kind, and consumes the token. Tokens are single-use, bound to campaign id,
+turn number and kind, and expire after 300 seconds. Invalid, replayed, expired,
+wrong-campaign or wrong-kind tokens yield:
+
+```json
+{"type": "resume_error", "code": "invalid_resume", "message": "Invalid resume token."}
+```
+
+That branch emits no `end`; the client clears the modal, shows the message and
+closes the socket. A wait that times out emits `code: "timeout"` and then the
+normal `end` frame carrying the deterministic no-choice result; the client must
+keep the socket open until that `end` arrives. The 290-second wait is shorter
+than the 300-second token TTL so the wait always fires first.
+
 `shared/openapi.yaml` documents the REST contract only; this section is the
 authoritative WebSocket contract.
 
