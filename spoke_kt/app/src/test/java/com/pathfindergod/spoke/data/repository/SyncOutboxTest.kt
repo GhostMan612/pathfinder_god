@@ -157,7 +157,7 @@ class SyncOutboxTest {
         override fun observePendingCount(): Flow<Int> = flowOf(entries.size)
     }
 
-    private class FakeHubApi : HubApi {
+    private class FakeHubApi : com.pathfindergod.spoke.data.network.FakeHubApiBase() {
         var onSync: (suspend (Int, PartySyncRequest) -> PartySyncResponse)? = null
         var onListCampaigns: (suspend () -> List<HubCampaignSummary>)? = null
 

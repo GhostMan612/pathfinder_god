@@ -110,7 +110,7 @@ class CharacterRepositorySyncTest {
         }
     }
 
-    private class FakeHubApi : HubApi {
+    private class FakeHubApi : com.pathfindergod.spoke.data.network.FakeHubApiBase() {
         var onSync: (suspend (Int, PartySyncRequest) -> PartySyncResponse)? = null
 
         override suspend fun syncPartyMember(campaignId: Int, request: PartySyncRequest): PartySyncResponse {

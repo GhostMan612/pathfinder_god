@@ -9,9 +9,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 @Serializable
 data class StrikeRequest(
@@ -270,6 +273,40 @@ data class HubCampaignSummary(
     @SerialName("updated_at") val updatedAt: String = "",
 )
 
+@Serializable
+data class HomebrewEntityDto(
+    val id: String,
+    val system: String,
+    val category: String,
+    val slug: String,
+    val name: String,
+    val level: Int? = null,
+    val rarity: String = "common",
+    @SerialName("source_book") val sourceBook: String = "Homebrew",
+    val license: String = "HOMEBREW",
+    @SerialName("is_remaster") val isRemaster: Int = 1,
+    @SerialName("mechanics_json") val mechanicsJson: String = "{}",
+    @SerialName("raw_text") val rawText: String = "",
+    val traits: List<String> = emptyList(),
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class CampaignRuleOverrideDto(
+    @SerialName("campaign_id") val campaignId: String,
+    @SerialName("target_entity_id") val targetEntityId: String,
+    @SerialName("override_mode") val overrideMode: String,
+    @SerialName("homebrew_entity_id") val homebrewEntityId: String? = null,
+    @SerialName("patch_json") val patchJson: String? = null,
+    val notes: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class BooleanResult(val deleted: Boolean = false)
+
 interface HubApi {
     @POST("ask")
     suspend fun ask(@Body request: AskRequest): AskResponse
@@ -333,4 +370,38 @@ interface HubApi {
 
     @GET("campaign/list")
     suspend fun listCampaigns(): List<HubCampaignSummary>
+
+    @GET("homebrew/entities")
+    suspend fun listHomebrewEntities(
+        @Query("system") system: String? = null,
+        @Query("category") category: String? = null,
+    ): List<HomebrewEntityDto>
+
+    @POST("homebrew/entities")
+    suspend fun createHomebrewEntity(@Body request: HomebrewEntityDto): HomebrewEntityDto
+
+    @PUT("homebrew/entities/{entity_id}")
+    suspend fun updateHomebrewEntity(
+        @Path("entity_id") entityId: String,
+        @Body request: HomebrewEntityDto,
+    ): HomebrewEntityDto
+
+    @DELETE("homebrew/entities/{entity_id}")
+    suspend fun deleteHomebrewEntity(@Path("entity_id") entityId: String): BooleanResult
+
+    @GET("campaigns/{campaign_id}/rule-overrides")
+    suspend fun listRuleOverrides(@Path("campaign_id") campaignId: String): List<CampaignRuleOverrideDto>
+
+    @PUT("campaigns/{campaign_id}/rule-overrides/{target_entity_id}")
+    suspend fun setRuleOverride(
+        @Path("campaign_id") campaignId: String,
+        @Path("target_entity_id") targetEntityId: String,
+        @Body request: CampaignRuleOverrideDto,
+    ): CampaignRuleOverrideDto
+
+    @DELETE("campaigns/{campaign_id}/rule-overrides/{target_entity_id}")
+    suspend fun deleteRuleOverride(
+        @Path("campaign_id") campaignId: String,
+        @Path("target_entity_id") targetEntityId: String,
+    ): BooleanResult
 }

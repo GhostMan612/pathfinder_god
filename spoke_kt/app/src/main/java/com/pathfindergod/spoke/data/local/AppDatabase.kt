@@ -21,6 +21,8 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
         CampaignEntity::class,
         RollEntity::class,
         SyncOutboxEntry::class,
+        HomebrewEntityLocal::class,
+        CampaignRuleOverrideLocal::class,
     ],
     version = AppDatabase.VERSION,
     exportSchema = false,
@@ -38,9 +40,11 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun syncOutboxDao(): SyncOutboxDao
 
+    abstract fun homebrewDao(): HomebrewDao
+
     companion object {
         const val FILE_NAME = "pathfinder_spoke.db"
-        const val VERSION = 7
+        const val VERSION = 8
 
         private const val CREATE_CAMPAIGNS =
             "CREATE TABLE IF NOT EXISTS `campaigns` (" +
@@ -137,7 +141,50 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        private const val CREATE_HOMEBREW_ENTITIES =
+            "CREATE TABLE IF NOT EXISTS `homebrew_entities` (" +
+                "`id` TEXT NOT NULL, " +
+                "`system` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, " +
+                "`slug` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, " +
+                "`level` INTEGER, " +
+                "`rarity` TEXT NOT NULL, " +
+                "`source_book` TEXT NOT NULL, " +
+                "`license` TEXT NOT NULL, " +
+                "`is_remaster` INTEGER NOT NULL, " +
+                "`mechanics_json` TEXT NOT NULL, " +
+                "`raw_text` TEXT NOT NULL, " +
+                "`traits_json` TEXT NOT NULL, " +
+                "`updated_at` TEXT NOT NULL, " +
+                "`sync_state` TEXT NOT NULL, " +
+                "PRIMARY KEY(`id`))"
+
+        private const val CREATE_CAMPAIGN_RULE_OVERRIDES =
+            "CREATE TABLE IF NOT EXISTS `campaign_rule_overrides` (" +
+                "`campaign_id` TEXT NOT NULL, " +
+                "`target_entity_id` TEXT NOT NULL, " +
+                "`override_mode` TEXT NOT NULL, " +
+                "`homebrew_entity_id` TEXT, " +
+                "`patch_json` TEXT, " +
+                "`notes` TEXT NOT NULL, " +
+                "`updated_at` TEXT NOT NULL, " +
+                "`sync_state` TEXT NOT NULL, " +
+                "PRIMARY KEY(`campaign_id`, `target_entity_id`))"
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(CREATE_HOMEBREW_ENTITIES)
+                db.execSQL(CREATE_CAMPAIGN_RULE_OVERRIDES)
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_homebrew_entities_name` ON `homebrew_entities` (`name`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_homebrew_entities_system_category` ON `homebrew_entities` (`system`, `category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_homebrew_entities_sync_state` ON `homebrew_entities` (`sync_state`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_campaign_rule_overrides_campaign_id` ON `campaign_rule_overrides` (`campaign_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_campaign_rule_overrides_sync_state` ON `campaign_rule_overrides` (`sync_state`)")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
         fun create(
             context: Context,

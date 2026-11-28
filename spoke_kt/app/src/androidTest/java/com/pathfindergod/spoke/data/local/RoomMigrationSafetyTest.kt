@@ -151,6 +151,42 @@ class RoomMigrationSafetyTest {
     }
 
     @Test
+    fun versionSevenInstallUpgradesToEightWithoutLosingRows() {
+        val seeded = AppDatabase.create(context, name = APP_DB)
+        try {
+            seeded.openHelper.writableDatabase.execSQL(
+                "INSERT INTO characters (`name`, `level`) VALUES ('V7 Hero', 5)",
+            )
+        } finally {
+            seeded.close()
+        }
+        SQLiteDatabase.openDatabase(
+            context.getDatabasePath(APP_DB).path,
+            null,
+            SQLiteDatabase.OPEN_READWRITE,
+        ).use { it.version = 7 }
+
+        val migrated = AppDatabase.create(context, name = APP_DB)
+        try {
+            val sql = migrated.openHelper.writableDatabase
+            assertEquals(AppDatabase.VERSION, sql.version)
+            sql.query("SELECT name, level FROM characters WHERE name = 'V7 Hero'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("V7 Hero", c.getString(0))
+                assertEquals(5, c.getInt(1))
+            }
+            assertEquals(0, countRows(APP_DB, "homebrew_entities"))
+            assertEquals(0, countRows(APP_DB, "campaign_rule_overrides"))
+            runBlocking {
+                assertEquals(0, migrated.homebrewDao().allEntities().size)
+                assertEquals(0, migrated.homebrewDao().allOverrides().size)
+            }
+        } finally {
+            migrated.close()
+        }
+    }
+
+    @Test
     fun rulesDatabaseVersionMismatchFailsLoudlyInsteadOfWipingRules() {
         SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(RULES_DB), null).use { db ->
             db.execSQL(

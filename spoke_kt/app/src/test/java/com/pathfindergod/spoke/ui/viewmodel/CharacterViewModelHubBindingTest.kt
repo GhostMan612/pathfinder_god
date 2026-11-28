@@ -95,7 +95,7 @@ class CharacterViewModelHubBindingTest {
         }
     }
 
-    private class FakeHubApi : HubApi {
+    private class FakeHubApi : com.pathfindergod.spoke.data.network.FakeHubApiBase() {
         var onListCampaigns: (suspend () -> List<HubCampaignSummary>)? = null
         var onSync: (suspend (Int, PartySyncRequest) -> PartySyncResponse)? = null
 

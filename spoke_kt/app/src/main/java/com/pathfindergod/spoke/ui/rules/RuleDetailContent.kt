@@ -56,6 +56,11 @@ fun RuleDetailContent(
     onClose: () -> Unit,
     onOpenEntity: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onPatch: (String, String, String) -> Unit = { _, _, _ -> },
+    onDisable: (String) -> Unit = {},
+    onRestore: (String) -> Unit = {},
+    onEditHomebrew: (String, String, String, String, String, List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteHomebrew: (String) -> Unit = {},
 ) {
     val entity = detailState.selectedEntity
     if (entity == null) {
@@ -124,6 +129,39 @@ fun RuleDetailContent(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         traits.forEach { trait -> GodBadge(text = trait) }
                     }
+                }
+            }
+            var houseNote by remember(entity.id) { mutableStateOf("") }
+            GodCard(
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "rule:detail:house-rules",
+                title = { Text(text = "House Rules", color = TextPrimary) },
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = houseNote,
+                    onValueChange = { houseNote = it },
+                    label = { Text("House rule note") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    GodChip(
+                        label = "Patch",
+                        role = Role.Button,
+                        onClick = { onPatch(entity.id, "{}", houseNote) },
+                        testTag = "rule:detail:patch",
+                    )
+                    GodChip(
+                        label = "Disable",
+                        role = Role.Button,
+                        onClick = { onDisable(entity.id) },
+                        testTag = "rule:detail:disable",
+                    )
+                    GodChip(
+                        label = "Restore Core",
+                        role = Role.Button,
+                        onClick = { onRestore(entity.id) },
+                        testTag = "rule:detail:restore",
+                    )
                 }
             }
             if (parsed?.hasContent() == true) {

@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.pathfindergod.spoke.R
 import com.pathfindergod.spoke.data.local.RuleFtsEntity
+import com.pathfindergod.spoke.data.local.RuleOrigin
 import com.pathfindergod.spoke.ui.designsystem.Dimens
 import com.pathfindergod.spoke.ui.designsystem.GodBadge
 import com.pathfindergod.spoke.ui.designsystem.GodCard
@@ -43,6 +44,7 @@ fun RuleCard(
     rule: RuleFtsEntity,
     modifier: Modifier = Modifier,
     onOpenDetail: (() -> Unit)? = null,
+    onRestore: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val body = remember(rule.rowId) { rule.rawContent.take(8000) }
@@ -72,6 +74,19 @@ fun RuleCard(
                     color = TextSecondary,
                 )
             }
+            if (rule.origin != RuleOrigin.CORE) {
+                Text(
+                    text = when (rule.origin) {
+                        RuleOrigin.HOMEBREW -> "Homebrew"
+                        RuleOrigin.CAMPAIGN_PATCH -> "Patched"
+                        RuleOrigin.CAMPAIGN_OVERRIDE -> "Replaced"
+                        RuleOrigin.CAMPAIGN_DISABLED -> "Disabled"
+                        RuleOrigin.CORE -> ""
+                    },
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
             GodBadge(
                 text = rule.system.uppercase(),
                 // Case-insensitive: the rules DB is an external extract that stores editions
@@ -93,6 +108,21 @@ fun RuleCard(
                 modifier = Modifier
                     .godMirrorInRtl()
                     .padding(start = Spacing.sm),
+            )
+        }
+        if (rule.origin == RuleOrigin.CAMPAIGN_DISABLED && onRestore != null) {
+            GodChip(
+                label = "Restore Core",
+                onClick = onRestore,
+                testTag = GodTags.rule(rule.rowId) + ":restore",
+            )
+        }
+        if (rule.notes.isNotBlank()) {
+            Text(
+                text = "House Rule: ${rule.notes}",
+                color = TextPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = Spacing.xs),
             )
         }
         if (expanded) {

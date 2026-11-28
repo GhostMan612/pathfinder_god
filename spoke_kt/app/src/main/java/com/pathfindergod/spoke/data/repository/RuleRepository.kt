@@ -15,6 +15,8 @@ import com.pathfindergod.spoke.data.local.toEdge
 import com.pathfindergod.spoke.data.local.toFtsEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 object FtsQuerySanitizer {
     const val MAX_TOKENS = 12
@@ -42,9 +44,70 @@ object FtsQuerySanitizer {
 
 class RuleRepository(
     private val db: RulesDatabase,
+    private val homebrewRepository: HomebrewRepository? = null,
+    private val campaignId: String? = null,
+    private val includeHomebrew: Boolean = true,
 ) : RuleDetailSource {
     override suspend fun load(entityId: String, maxEdges: Int): RuleV2Detail? =
         getEntityWithGraph(entityId, maxEdges)
+
+    suspend fun searchWithOverlays(
+        query: String,
+        limit: Int = 25,
+        system: String? = null,
+        campaignIdOverride: String? = campaignId,
+        includeHomebrewOverride: Boolean = includeHomebrew,
+        showDisabled: Boolean = false,
+    ): List<RuleFtsEntity> {
+        val base = searchTiers(query, system, limit).map { it.toOverlay() }
+        if (homebrewRepository == null) {
+            return base.map { it.toFtsEntity() }
+        }
+        val activeCampaign = campaignIdOverride ?: "local"
+        val resolved = HomebrewOverlayResolver.resolve(
+            OverlayInput(
+                coreRules = base,
+                homebrew = homebrewRepository.allHomebrew(),
+                overrides = homebrewRepository.overrides(activeCampaign),
+                campaignId = activeCampaign,
+                query = query,
+                system = system,
+                showDisabled = showDisabled,
+                includeHomebrew = includeHomebrewOverride,
+            )
+        )
+        return resolved.map { it.toFtsEntity() }
+    }
+
+    private fun RuleFtsEntity.toOverlay(): OverlayRule =
+        OverlayRule(
+            id = entityId,
+            name = name,
+            system = system,
+            category = category,
+            sourceBook = sourceBook,
+            license = "",
+            level = null,
+            rarity = "",
+            mechanicsJson = "{}",
+            rawText = rawContent,
+            traits = emptyList(),
+            origin = origin,
+            notes = notes,
+        )
+
+    private fun OverlayRule.toFtsEntity(): RuleFtsEntity =
+        RuleFtsEntity(
+            rowId = 0L,
+            name = name,
+            rawContent = rawText,
+            system = system,
+            category = category,
+            sourceBook = sourceBook,
+            entityId = id,
+            origin = origin,
+            notes = notes,
+        )
 
     suspend fun search(query: String, limit: Int = 25): List<RuleFtsEntity> =
         searchTiers(query, null, limit)
@@ -135,6 +198,50 @@ class RuleRepository(
             val row = dao.detail(
                 SimpleSQLiteQuery(DETAIL_SQL, arrayOf(id)),
             ).firstOrNull() ?: return@withContext null
+            val activeCampaign = campaignId ?: "local"
+            val override = homebrewRepository?.overrides(activeCampaign)
+                ?.firstOrNull {
+                    it.targetEntityId == id && it.syncState != "PENDING_DELETE"
+                }
+            if (override?.overrideMode == "DISABLE") return@withContext null
+            if (override?.overrideMode == "REPLACE") {
+                val replacement = override.homebrewEntityId?.let { replacementId ->
+                    homebrewRepository?.allHomebrew()
+                        ?.firstOrNull { it.id == replacementId }
+                }
+                if (replacement != null) {
+                    return@withContext RuleV2Detail(
+                        id = replacement.id,
+                        system = replacement.system,
+                        category = replacement.category,
+                        name = replacement.name,
+                        sourceBook = replacement.sourceBook,
+                        license = replacement.license,
+                        isRemaster = replacement.isRemaster == 1,
+                        mechanicsJson = replacement.mechanicsJson,
+                        rawText = replacement.rawText.ifBlank { replacement.name },
+                        traits = runCatching {
+                            Json.decodeFromString<List<String>>(replacement.traitsJson)
+                        }.getOrDefault(emptyList()),
+                        outgoingEdges = emptyList(),
+                        incomingEdges = emptyList(),
+                    )
+                }
+            }
+            var detailRawText = row.rawText
+            var detailSourceBook = row.sourceBook
+            if (override?.overrideMode == "PATCH") {
+                val patch = runCatching {
+                    Json.parseToJsonElement(override.patchJson ?: "{}").jsonObject
+                }.getOrNull()
+                patch?.get("raw_text")?.toString()?.trim('"')?.let { detailRawText = it }
+                patch?.get("source_book")?.toString()?.trim('"')?.let { detailSourceBook = it }
+                val note = patch?.get("notes")?.toString()?.trim('"')
+                    ?: override.notes.takeIf { it.isNotBlank() }
+                if (!note.isNullOrBlank()) {
+                    detailRawText = "$detailRawText\n[House Rule: $note]"
+                }
+            }
             val traitRows = dao.traits(
                 SimpleSQLiteQuery(
                     "SELECT t.trait AS trait FROM entity_traits AS t " +
@@ -153,11 +260,11 @@ class RuleRepository(
                 system = row.system,
                 category = row.category,
                 name = row.name,
-                sourceBook = row.sourceBook,
+                sourceBook = detailSourceBook,
                 license = row.license,
                 isRemaster = row.isRemaster,
                 mechanicsJson = row.mechanicsJson,
-                rawText = row.rawText,
+                rawText = detailRawText,
                 traits = traitRows.map { it.trait },
                 outgoingEdges = outgoing,
                 incomingEdges = incoming,

@@ -50,7 +50,7 @@ import org.junit.Test
 
 class GmChatViewModelTest {
 
-    private open class FakeHubApi : HubApi {
+    private open class FakeHubApi : com.pathfindergod.spoke.data.network.FakeHubApiBase() {
         var lastAskRequest: AskRequest? = null
         var lastTurnRequest: TurnRequest? = null
 

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,10 +44,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pathfindergod.spoke.R
+import com.pathfindergod.spoke.data.local.AppDatabase
+import com.pathfindergod.spoke.data.local.AppPreferences
 import com.pathfindergod.spoke.data.local.DatabaseAssetManager
+import com.pathfindergod.spoke.data.local.RuleOrigin
 import com.pathfindergod.spoke.data.local.RulesDatabase
+import com.pathfindergod.spoke.data.network.HubApiFactory
+import com.pathfindergod.spoke.data.repository.HomebrewRepository
 import com.pathfindergod.spoke.data.repository.RuleRepository
 import com.pathfindergod.spoke.ui.designsystem.Dimens
+import com.pathfindergod.spoke.ui.designsystem.GodBadge
 import com.pathfindergod.spoke.ui.designsystem.GodChip
 import com.pathfindergod.spoke.ui.designsystem.GodEmptyState
 import com.pathfindergod.spoke.ui.designsystem.GodLiveRegion
@@ -57,14 +64,17 @@ import com.pathfindergod.spoke.ui.designsystem.GodTextField
 import com.pathfindergod.spoke.ui.designsystem.Spacing
 import com.pathfindergod.spoke.ui.designsystem.godTouchSize
 import com.pathfindergod.spoke.ui.theme.TextSecondary
+import com.pathfindergod.spoke.ui.viewmodel.HomebrewEditorState
+import com.pathfindergod.spoke.ui.viewmodel.RuleOriginFilter
 import com.pathfindergod.spoke.ui.viewmodel.RuleSearchViewModel
 
 private class RuleVmFactory(
     private val repository: RuleRepository,
+    private val homebrewRepository: HomebrewRepository? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        RuleSearchViewModel(repository) as T
+        RuleSearchViewModel(repository, homebrewRepository = homebrewRepository) as T
 }
 
 @Composable
@@ -82,9 +92,21 @@ internal fun rememberRuleSearchState(): RuleSearchState {
     }
     if (failed) return RuleSearchState(null, true)
     val current = database ?: return RuleSearchState(null, false)
-    val repository = remember(current) { RuleRepository(current) }
+    val homebrewRepository = remember(context.applicationContext) {
+        val prefs = AppPreferences(context.applicationContext)
+        HomebrewRepository(
+            database = AppDatabase.get(context.applicationContext),
+            apiFor = { url -> HubApiFactory.get(url) },
+            hubUrlProvider = { prefs.baseUrl() },
+        )
+    }
+    val repository = remember(current) {
+        RuleRepository(current, homebrewRepository = homebrewRepository, campaignId = "local")
+    }
     val vm = viewModel<RuleSearchViewModel>(
-        factory = remember(current) { RuleVmFactory(repository) },
+        factory = remember(current, homebrewRepository) {
+            RuleVmFactory(repository, homebrewRepository)
+        },
     )
     return RuleSearchState(vm, false)
 }
@@ -123,6 +145,7 @@ fun RuleSearchScreen() {
         }
     } else {
         val detailState by viewModel.detailState.collectAsStateWithLifecycle()
+        val uiState by viewModel.state.collectAsStateWithLifecycle()
         Box(modifier = Modifier.fillMaxSize()) {
             OracleBody(viewModel = viewModel)
             if (detailState.selectedEntity != null ||
@@ -134,6 +157,31 @@ fun RuleSearchScreen() {
                     onBack = viewModel::navigateBackDetail,
                     onClose = viewModel::closeEntityDetail,
                     onOpenEntity = viewModel::openEntityDetail,
+                    onPatch = { id, patch, notes -> viewModel.applyPatchOverride(id, patch, notes) },
+                    onDisable = viewModel::disableCoreRule,
+                    onRestore = viewModel::restoreCoreRule,
+                    onEditHomebrew = { id, name, system, category, rawText, traits ->
+                        viewModel.openHomebrewEditor(
+                            com.pathfindergod.spoke.ui.viewmodel.HomebrewEditorState(
+                                id = id,
+                                name = name,
+                                system = system,
+                                category = category,
+                                traits = traits.joinToString(", "),
+                                rawText = rawText,
+                                isNew = false,
+                            )
+                        )
+                    },
+                    onDeleteHomebrew = viewModel::deleteHomebrew,
+                )
+            }
+            uiState.editorState?.let { editor ->
+                HomebrewEditorDialog(
+                    state = editor,
+                    onSave = viewModel::saveHomebrew,
+                    onDelete = viewModel::deleteHomebrew,
+                    onCancel = viewModel::closeHomebrewEditor,
                 )
             }
         }
@@ -207,6 +255,45 @@ private fun OracleBody(
                 viewModel.searchNow(text, "2e")
             }
         }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
+        ) {
+            GodChip(
+                label = "+ Homebrew",
+                onClick = { viewModel.openHomebrewEditor() },
+                testTag = "rules:add-homebrew",
+            )
+            GodChip(
+                label = "Homebrew",
+                selected = state.originFilter == RuleOriginFilter.HOMEBREW,
+                onClick = {
+                    viewModel.setOriginFilter(
+                        if (state.originFilter == RuleOriginFilter.HOMEBREW) {
+                            RuleOriginFilter.ALL
+                        } else {
+                            RuleOriginFilter.HOMEBREW
+                        }
+                    )
+                },
+                testTag = "rules:filter-homebrew",
+            )
+            GodChip(
+                label = "Show Disabled",
+                selected = state.showDisabled,
+                onClick = { viewModel.toggleShowDisabled() },
+                testTag = "rules:show-disabled",
+            )
+            TextButton(onClick = { viewModel.triggerHomebrewSync() }) {
+                Text(text = if (state.pendingSyncCount > 0) "Sync (${state.pendingSyncCount})" else "Sync")
+            }
+        }
+        state.syncStatus?.let { status ->
+            GodStatusText(text = status, modifier = Modifier.padding(top = Spacing.xs))
+        }
+        if (state.pendingSyncCount > 0) {
+            GodBadge(text = "PENDING SYNC")
+        }
         if (state.isLoading) {
             GodStatusText(
                 text = stringResource(R.string.rules_seeking),
@@ -232,11 +319,27 @@ private fun OracleBody(
                 modifier = Modifier.fillMaxWidth().weight(1f).padding(top = Spacing.md),
                 verticalArrangement = Arrangement.spacedBy(Dimens.gridSpacing),
             ) {
-                itemsIndexed(state.results, key = { _, rule -> rule.rowId }) { index, rule ->
+                itemsIndexed(state.results, key = { index, _ -> index }) { index, rule ->
                     StaggerIn(index = index, modifier = Modifier.animateItem()) {
                         RuleCard(
                             rule = rule,
-                            onOpenDetail = { viewModel.openEntityDetail(rule.entityId) },
+                            onRestore = { viewModel.restoreCoreRule(rule.entityId) },
+                            onOpenDetail = {
+                                if (rule.origin == RuleOrigin.HOMEBREW) {
+                                    viewModel.openHomebrewEditor(
+                                        HomebrewEditorState(
+                                            id = rule.entityId,
+                                            name = rule.name,
+                                            system = rule.system,
+                                            category = rule.category,
+                                            rawText = rule.rawContent,
+                                            isNew = false,
+                                        )
+                                    )
+                                } else {
+                                    viewModel.openEntityDetail(rule.entityId)
+                                }
+                            },
                         )
                     }
                 }
