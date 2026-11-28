@@ -6,6 +6,7 @@
 package com.pathfindergod.spoke.ui.pit
 
 import android.graphics.PixelFormat
+import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -13,6 +14,7 @@ import android.view.SurfaceView
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -50,6 +53,7 @@ import com.google.android.filament.SwapChainFlags
 import com.google.android.filament.Texture
 import com.google.android.filament.TextureSampler
 import com.google.android.filament.VertexBuffer
+import com.google.android.filament.Viewport
 import com.pathfindergod.spoke.R
 import com.pathfindergod.spoke.ui.designsystem.GodChip
 import com.pathfindergod.spoke.ui.designsystem.GodStatusText
@@ -104,7 +108,7 @@ object PitLighting {
     const val AMBIENT_LUX = 7_500f
     const val UPPER_RADIANCE = 0.95f
     const val LOWER_RADIANCE = 0.28f
-    const val EXPOSURE = -0.30f
+    const val EXPOSURE = 0.50f
 }
 
 private class PitAssets(
@@ -279,12 +283,12 @@ private class PitRig {
 
     @Suppress("DEPRECATION")
     private fun legacySwapChain(activeEngine: Engine, surface: Surface): SwapChain? {
-        val flags = if (supportedMsaa(activeEngine)) {
-            SwapChainFlags.CONFIG_MSAA_4_SAMPLES
-        } else {
-            SwapChainFlags.CONFIG_DEFAULT
-        }
-        return runCatching { activeEngine.createSwapChain(surface, flags) }.getOrNull()
+        val flags = SwapChainFlags.CONFIG_DEFAULT
+        return runCatching { activeEngine.createSwapChain(surface, flags) }
+            .onFailure { e ->
+                Log.e("DicePit", "swapchain failed: ${e.javaClass.simpleName}: ${e.message}", e)
+            }
+            .getOrNull()
     }
 
     fun ensureLoop() {
@@ -304,6 +308,7 @@ private class PitRig {
         if (width <= 0 || height <= 0) return
         viewportWidth = width
         viewportHeight = height
+        view?.setViewport(Viewport(0, 0, width, height))
     }
 
     fun destroy() {
@@ -369,6 +374,7 @@ private class PitRig {
     private fun project() {
         val engine = engine ?: return
         val camera = camera ?: return
+        view?.setViewport(Viewport(0, 0, viewportWidth, viewportHeight))
         if (viewportWidth > 0 && viewportHeight > 0) {
             camera.setProjection(
                 42.0,
@@ -514,20 +520,19 @@ fun FilamentPit(
             modifier = Modifier.fillMaxSize(),
         )
         if (failed) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                GodStatusText(
-                    text = stringResource(R.string.pit_failed),
-                    modifier = Modifier.padding(end = Spacing.md),
-                )
+                GodStatusText(text = stringResource(R.string.pit_failed))
                 GodChip(
                     label = stringResource(R.string.pit_ignite_again),
                     onClick = {
                         failed = false
                         retry++
                     },
+                    modifier = Modifier.padding(horizontal = Spacing.lg),
+                    horizontalPadding = Spacing.lg,
                     testTag = GodTags.PIT_IGNITE_AGAIN,
                 )
             }
@@ -542,7 +547,8 @@ fun FilamentPit(
         try {
             rig.install(assets)
             failed = false
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            Log.e("DicePit", "Pit failed to ignite: ${e.javaClass.simpleName}: ${e.message}", e)
             failed = true
         }
     }
@@ -559,7 +565,8 @@ fun FilamentPit(
         try {
             rig.install(assets)
             failed = false
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            Log.e("DicePit", "Pit failed to ignite: ${e.javaClass.simpleName}: ${e.message}", e)
             failed = true
         }
     }
@@ -616,7 +623,8 @@ private fun prepareAssets(context: android.content.Context, die: Die): PitAssets
             discardOnChange = PitRenderConfig.DISCARDS_ON_DIE_CHANGE,
         )
     }
-} catch (_: Throwable) {
+} catch (e: Throwable) {
+    Log.e("DicePit", "prepareAssets failed: ${e.javaClass.simpleName}: ${e.message}", e)
     null
 }
 
@@ -885,7 +893,7 @@ private fun buildIndexBuffer(engine: Engine, indices: ShortArray): IndexBuffer {
 }
 
 private fun buildQuad(engine: Engine, quad: PitQuad): PitBuffers {
-    val vertices = quad.indices.size
+    val vertices = quad.positions.size / 3
     val data = FloatBuffer.allocate(vertices * QUAD_FLOATS)
     for (v in 0 until vertices) {
         data.put(quad.positions[v * 3])
@@ -934,11 +942,18 @@ private fun PitRig.uploadMips(
         .build(engine)
     val pool = upload ?: PitUpload().also { upload = it }
     levels.forEachIndexed { index, level ->
+        val buffer = pool.level(level.rgba)
         texture.setImage(
             engine,
             index,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
             Texture.PixelBufferDescriptor(
-                pool.level(level.rgba),
+                buffer,
                 Texture.Format.RGBA,
                 Texture.Type.UBYTE,
             ),

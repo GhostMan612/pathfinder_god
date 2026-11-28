@@ -215,13 +215,13 @@ private fun Roller(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
+                GodChip(
+                    label = stringResource(R.string.dice_face_chip, state.face),
+                    onClick = {},
+                    testTag = GodTags.DICE_FACE,
+                    modifier = Modifier.padding(top = Spacing.sm),
+                )
             }
-            GodChip(
-                label = stringResource(R.string.dice_face_chip, state.face),
-                onClick = {},
-                testTag = GodTags.DICE_FACE,
-                modifier = Modifier.padding(top = Spacing.sm),
-            )
         }
         state.error?.let { error ->
             GodStatusText(
