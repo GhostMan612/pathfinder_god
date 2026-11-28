@@ -17,6 +17,7 @@ class RuleV2MappingTest {
     fun hitMapsToLegacyFtsEntityForComposeCallSites() {
         val hit = RuleV2Hit(
             rowId = 42L,
+            entityId = "2E:spell:synthetic-spell",
             name = "Synthetic Spell",
             rawContent = "Synthetic text.",
             system = "2E",
@@ -43,6 +44,7 @@ class RuleV2MappingTest {
             license = "OGL",
             isRemaster = true,
             mechanicsJson = "{\"rarity\":\"common\"}",
+            rawText = "Synthetic spell text.",
             traits = listOf("arcane", "evocation"),
             outgoingEdges = listOf(RuleV2Edge("UUID_REF", "2E:condition:stunned", "Stunned")),
             incomingEdges = emptyList(),

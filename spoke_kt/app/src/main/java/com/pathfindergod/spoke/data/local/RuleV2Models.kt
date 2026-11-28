@@ -14,6 +14,7 @@ data class RulesMetaAnchor(
 
 data class RuleV2Hit(
     val rowId: Long,
+    val entityId: String,
     val name: String,
     val rawContent: String,
     val system: String,
@@ -22,7 +23,7 @@ data class RuleV2Hit(
 )
 
 fun RuleV2Hit.toFtsEntity(): RuleFtsEntity =
-    RuleFtsEntity(rowId, name, rawContent, system, category, sourceBook)
+    RuleFtsEntity(rowId, name, rawContent, system, category, sourceBook, entityId)
 
 data class RuleV2Edge(
     val relType: String,
@@ -39,10 +40,17 @@ data class RuleV2Detail(
     val license: String,
     val isRemaster: Boolean,
     val mechanicsJson: String,
+    val rawText: String,
     val traits: List<String>,
     val outgoingEdges: List<RuleV2Edge>,
     val incomingEdges: List<RuleV2Edge>,
 )
+
+typealias RuleEntityWithGraph = RuleV2Detail
+
+interface RuleDetailSource {
+    suspend fun load(entityId: String, maxEdges: Int): RuleV2Detail?
+}
 
 data class RuleV2DetailRow(
     val id: String,
@@ -53,6 +61,7 @@ data class RuleV2DetailRow(
     val license: String,
     val isRemaster: Boolean,
     val mechanicsJson: String,
+    val rawText: String,
 )
 
 data class RuleV2TraitRow(

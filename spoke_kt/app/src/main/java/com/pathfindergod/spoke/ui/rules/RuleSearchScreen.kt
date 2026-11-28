@@ -122,7 +122,21 @@ fun RuleSearchScreen() {
             }
         }
     } else {
-        OracleBody(viewModel = viewModel)
+        val detailState by viewModel.detailState.collectAsStateWithLifecycle()
+        Box(modifier = Modifier.fillMaxSize()) {
+            OracleBody(viewModel = viewModel)
+            if (detailState.selectedEntity != null ||
+                detailState.isLoadingDetail ||
+                detailState.detailError != null
+            ) {
+                RuleDetailContent(
+                    detailState = detailState,
+                    onBack = viewModel::navigateBackDetail,
+                    onClose = viewModel::closeEntityDetail,
+                    onOpenEntity = viewModel::openEntityDetail,
+                )
+            }
+        }
     }
 }
 
@@ -220,7 +234,10 @@ private fun OracleBody(
             ) {
                 itemsIndexed(state.results, key = { _, rule -> rule.rowId }) { index, rule ->
                     StaggerIn(index = index, modifier = Modifier.animateItem()) {
-                        RuleCard(rule = rule)
+                        RuleCard(
+                            rule = rule,
+                            onOpenDetail = { viewModel.openEntityDetail(rule.entityId) },
+                        )
                     }
                 }
             }

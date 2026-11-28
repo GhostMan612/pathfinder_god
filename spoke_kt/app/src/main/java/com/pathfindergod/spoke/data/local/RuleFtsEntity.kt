@@ -10,4 +10,5 @@ data class RuleFtsEntity(
     val system: String,
     val category: String,
     val sourceBook: String,
+    val entityId: String = "",
 )

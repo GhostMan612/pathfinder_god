@@ -5,6 +5,7 @@ package com.pathfindergod.spoke.data.repository
 
 import android.util.Log
 import androidx.sqlite.db.SimpleSQLiteQuery
+import com.pathfindergod.spoke.data.local.RuleDetailSource
 import com.pathfindergod.spoke.data.local.RuleFtsEntity
 import com.pathfindergod.spoke.data.local.RuleV2Detail
 import com.pathfindergod.spoke.data.local.RuleV2Edge
@@ -41,7 +42,10 @@ object FtsQuerySanitizer {
 
 class RuleRepository(
     private val db: RulesDatabase,
-) {
+) : RuleDetailSource {
+    override suspend fun load(entityId: String, maxEdges: Int): RuleV2Detail? =
+        getEntityWithGraph(entityId, maxEdges)
+
     suspend fun search(query: String, limit: Int = 25): List<RuleFtsEntity> =
         searchTiers(query, null, limit)
 
@@ -153,6 +157,7 @@ class RuleRepository(
                 license = row.license,
                 isRemaster = row.isRemaster,
                 mechanicsJson = row.mechanicsJson,
+                rawText = row.rawText,
                 traits = traitRows.map { it.trait },
                 outgoingEdges = outgoing,
                 incomingEdges = incoming,
@@ -255,10 +260,10 @@ class RuleRepository(
 
     private companion object {
         const val HIT_COLUMNS =
-            "f.rowid AS rowId, e.name AS name, e.raw_text AS rawContent, " +
+            "f.rowid AS rowId, e.id AS entityId, e.name AS name, e.raw_text AS rawContent, " +
                 "e.system AS system, e.category AS category, e.source_book AS sourceBook"
         const val ENTITY_HIT_COLUMNS =
-            "e.rowid AS rowId, e.name AS name, e.raw_text AS rawContent, " +
+            "e.rowid AS rowId, e.id AS entityId, e.name AS name, e.raw_text AS rawContent, " +
                 "e.system AS system, e.category AS category, e.source_book AS sourceBook"
         const val BM25 = "bm25(rules_fts, 1.0, 1.0, 10.0, 1.0, 1.0)"
         const val MAX_STRUCTURED_LIMIT = 200
@@ -267,7 +272,8 @@ class RuleRepository(
             "SELECT e.id AS id, e.system AS system, e.category AS category, " +
                 "e.name AS name, e.source_book AS sourceBook, e.license AS license, " +
                 "e.is_remaster AS isRemaster, " +
-                "COALESCE(json(e.mechanics_jsonb), '{}') AS mechanicsJson " +
+                "COALESCE(json(e.mechanics_jsonb), '{}') AS mechanicsJson, " +
+                "e.raw_text AS rawText " +
                 "FROM entities AS e WHERE e.id = ?"
 
         fun edgeSql(column: String, limit: Int): String =

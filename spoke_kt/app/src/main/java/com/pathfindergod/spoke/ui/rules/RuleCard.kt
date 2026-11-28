@@ -29,6 +29,7 @@ import com.pathfindergod.spoke.data.local.RuleFtsEntity
 import com.pathfindergod.spoke.ui.designsystem.Dimens
 import com.pathfindergod.spoke.ui.designsystem.GodBadge
 import com.pathfindergod.spoke.ui.designsystem.GodCard
+import com.pathfindergod.spoke.ui.designsystem.GodChip
 import com.pathfindergod.spoke.ui.designsystem.GodTags
 import com.pathfindergod.spoke.ui.designsystem.GodTone
 import com.pathfindergod.spoke.ui.designsystem.Spacing
@@ -41,6 +42,7 @@ import com.pathfindergod.spoke.ui.theme.TextSecondary
 fun RuleCard(
     rule: RuleFtsEntity,
     modifier: Modifier = Modifier,
+    onOpenDetail: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val body = remember(rule.rowId) { rule.rawContent.take(8000) }
@@ -94,6 +96,13 @@ fun RuleCard(
             )
         }
         if (expanded) {
+            if (onOpenDetail != null && rule.entityId.isNotBlank()) {
+                GodChip(
+                    label = "Open details",
+                    onClick = onOpenDetail,
+                    testTag = GodTags.rule(rule.rowId) + ":details",
+                )
+            }
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
