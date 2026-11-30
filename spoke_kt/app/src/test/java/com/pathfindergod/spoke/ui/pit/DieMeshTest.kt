@@ -247,7 +247,7 @@ class DieMeshTest {
     }
 
     @Test
-    fun tangentsAreUnitLengthAndPerpendicularToTheFaceNormal() {
+    fun tangentQuaternionsDecodeToFlatFaceFrames() {
         for (die in Die.entries) {
             val mesh = DieMeshBuilder.build(die)
             val vertices = mesh.indices.size
@@ -261,23 +261,38 @@ class DieMeshTest {
                         mesh.positions[(tri + corner) * 3 + 2],
                     )
                 }
-                val normal = PitTransform.normalizeDirection(
+                val faceNormal = PitTransform.normalizeDirection(
                     PitTransform.cross(sub(p[1], p[0]), sub(p[2], p[0])),
                 )
-                val tangent = PitTransform.normalizeDirection(
-                    floatArrayOf(
-                        mesh.tangents[tri * 4] + mesh.tangents[(tri + 1) * 4] +
-                            mesh.tangents[(tri + 2) * 4],
-                        mesh.tangents[tri * 4 + 1] + mesh.tangents[(tri + 1) * 4 + 1] +
-                            mesh.tangents[(tri + 2) * 4 + 1],
-                        mesh.tangents[tri * 4 + 2] + mesh.tangents[(tri + 1) * 4 + 2] +
-                            mesh.tangents[(tri + 2) * 4 + 2],
-                    ),
-                )
-                val w = mesh.tangents[tri * 4 + 3]
-                assertEquals("$die tri $tri tangent length", 1f, norm(tangent), 1e-3f)
-                assertEquals("$die tri $tri tangent orthog", 0f, dot(tangent, normal), 1e-3f)
-                assertTrue("$die tri $tri handedness $w", w == 1f || w == -1f)
+                for (corner in 0 until 3) {
+                    val slot = (tri + corner) * 4
+                    val q = floatArrayOf(
+                        mesh.tangents[slot],
+                        mesh.tangents[slot + 1],
+                        mesh.tangents[slot + 2],
+                        mesh.tangents[slot + 3],
+                    )
+                    val decodedNormal = decodeQuaternionNormal(q)
+                    val decodedTangent = decodeQuaternionTangent(q)
+                    assertEquals(
+                        "$die tri $tri corner $corner normal",
+                        1f,
+                        dot(decodedNormal, faceNormal),
+                        1e-3f,
+                    )
+                    assertEquals(
+                        "$die tri $tri corner $corner tangent length",
+                        1f,
+                        norm(decodedTangent),
+                        1e-3f,
+                    )
+                    assertEquals(
+                        "$die tri $tri corner $corner tangent orthog",
+                        0f,
+                        dot(decodedTangent, decodedNormal),
+                        1e-3f,
+                    )
+                }
                 tri += 3
             }
         }
@@ -444,6 +459,18 @@ class DieMeshTest {
         mesh.positions[index * 3],
         mesh.positions[index * 3 + 1],
         mesh.positions[index * 3 + 2],
+    )
+
+    private fun decodeQuaternionNormal(q: FloatArray): FloatArray = floatArrayOf(
+        2f * (q[0] * q[2] + q[1] * q[3]),
+        2f * (q[1] * q[2] - q[0] * q[3]),
+        1f - 2f * (q[0] * q[0] + q[1] * q[1]),
+    )
+
+    private fun decodeQuaternionTangent(q: FloatArray): FloatArray = floatArrayOf(
+        1f - 2f * (q[1] * q[1] + q[2] * q[2]),
+        2f * (q[0] * q[1] + q[2] * q[3]),
+        2f * (q[0] * q[2] - q[1] * q[3]),
     )
 
     private fun colOfU(u: Float, cols: Int): Int =

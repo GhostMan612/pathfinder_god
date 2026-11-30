@@ -16,12 +16,12 @@ object PitMaterial {
     private const val TAG = "PitMaterial"
 
     // Bump when the runtime material program changes; the file name is the cache key.
-    const val VERSION = "1.76.0-r3"
+    const val VERSION = "1.76.0-r4"
     const val CACHE_DIR = "filament"
     const val ASSET_DIR = "pit"
     const val NAME = "DieFace"
 
-    const val ROUGHNESS = 0.52f
+    const val ROUGHNESS = 0.42f
     const val METALLIC = 0.04f
     const val FELT_ROUGHNESS = 0.94f
 
@@ -40,8 +40,6 @@ object PitMaterial {
             void material(inout MaterialInputs material) {
                 prepareMaterial(material);
                 material.baseColor = texture(materialParams_baseColorMap, getUV0());
-                // Sample normal map in tangent space; Filament expects the vector in material.normal
-                // after prepareMaterial has set up the TBN basis.
                 vec3 n = texture(materialParams_normalMap, getUV0()).xyz * 2.0 - 1.0;
                 material.normal = n;
                 material.roughness = materialParams.roughness;
@@ -165,6 +163,7 @@ object PitMaterial {
         when (kind) {
             Kind.DIE -> {
                 builder
+                    .require(MaterialBuilder.VertexAttribute.TANGENTS)
                     .samplerParameter(
                         MaterialBuilder.SamplerType.SAMPLER_2D,
                         MaterialBuilder.SamplerFormat.FLOAT,

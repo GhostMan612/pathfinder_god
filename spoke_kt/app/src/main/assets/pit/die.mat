@@ -6,7 +6,7 @@ material {
         { type : float, name : roughness },
         { type : float, name : metallic }
     ],
-    requires : [ uv0 ],
+    requires : [ uv0, tangents ],
     shadingModel : lit
 }
 

@@ -395,7 +395,7 @@ object DieMeshBuilder {
                 positions[out * 3 + 2] = v[2]
                 val (fx, fy) = tileCorner(kind, tri.c[corner])
                 uvs[out * 2] = (col + fx) / grid.cols
-                uvs[out * 2 + 1] = 1f - (row + fy) / grid.rows
+                uvs[out * 2 + 1] = (row + fy) / grid.rows
             }
             writeTangent(tri, ti, positions, uvs, tangents)
         }
@@ -446,38 +446,66 @@ object DieMeshBuilder {
         val du2 = t[2][0] - t[0][0]
         val dv2 = t[2][1] - t[0][1]
         val det = du1 * dv2 - du2 * dv1
-        val (tx, ty, tz, w) = if (kotlin.math.abs(det) < 1e-12f) {
-            val n = faceNormal(p[0], p[1], p[2])
-            val seed = if (kotlin.math.abs(n[0]) < 0.9f) {
-                cross(n, floatArrayOf(1f, 0f, 0f))
-            } else {
-                cross(n, floatArrayOf(0f, 1f, 0f))
-            }
-            val s = norm(seed)
-            floatArrayOf(s[0], s[1], s[2], 1f)
+        val n = faceNormal(p[0], p[1], p[2])
+        val seed = if (kotlin.math.abs(n[0]) < 0.9f) {
+            norm(cross(n, floatArrayOf(1f, 0f, 0f)))
+        } else {
+            norm(cross(n, floatArrayOf(0f, 1f, 0f)))
+        }
+        val raw = if (kotlin.math.abs(det) < 1e-12f) {
+            seed
         } else {
             val r = 1f / det
-            val tangent = norm(
+            norm(
                 floatArrayOf(
                     (e1[0] * dv2 - e2[0] * dv1) * r,
                     (e1[1] * dv2 - e2[1] * dv1) * r,
                     (e1[2] * dv2 - e2[2] * dv1) * r,
                 ),
             )
-            floatArrayOf(
-                tangent[0],
-                tangent[1],
-                tangent[2],
-                if (det < 0f) -1f else 1f,
-            )
         }
+        val projected = sub(raw, scale(n, dot(raw, n)))
+        val projectedLength = sqrt(
+            (projected[0] * projected[0] + projected[1] * projected[1] +
+                projected[2] * projected[2]).toDouble(),
+        ).toFloat()
+        val tangent = if (projectedLength < 1e-6f) seed else norm(projected)
+        val bitangent = cross(n, tangent)
+        val q = quaternionFromFrame(tangent, bitangent, n)
         for (corner in 0 until 3) {
             val slot = (base + corner) * 4
-            tangents[slot] = tx
-            tangents[slot + 1] = ty
-            tangents[slot + 2] = tz
-            tangents[slot + 3] = w
+            tangents[slot] = q[0]
+            tangents[slot + 1] = q[1]
+            tangents[slot + 2] = q[2]
+            tangents[slot + 3] = q[3]
         }
+    }
+
+    private fun quaternionFromFrame(t: FloatArray, b: FloatArray, n: FloatArray): FloatArray {
+        val m00 = t[0]
+        val m10 = t[1]
+        val m20 = t[2]
+        val m01 = b[0]
+        val m11 = b[1]
+        val m21 = b[2]
+        val m02 = n[0]
+        val m12 = n[1]
+        val m22 = n[2]
+        val trace = m00 + m11 + m22
+        if (trace > 0f) {
+            val s = sqrt(trace + 1f) * 2f
+            return floatArrayOf((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s * 0.25f)
+        }
+        if (m00 > m11 && m00 > m22) {
+            val s = sqrt(1f + m00 - m11 - m22) * 2f
+            return floatArrayOf(s * 0.25f, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s)
+        }
+        if (m11 > m22) {
+            val s = sqrt(1f + m11 - m00 - m22) * 2f
+            return floatArrayOf((m01 + m10) / s, s * 0.25f, (m12 + m21) / s, (m02 - m20) / s)
+        }
+        val s = sqrt(1f + m22 - m00 - m11) * 2f
+        return floatArrayOf((m02 + m20) / s, (m12 + m21) / s, s * 0.25f, (m10 - m01) / s)
     }
 
     private fun faceNormal(a: FloatArray, b: FloatArray, c: FloatArray): FloatArray {

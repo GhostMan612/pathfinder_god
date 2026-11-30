@@ -13,6 +13,20 @@ import org.junit.Test
 class PitGeometryTest {
 
     @Test
+    fun dieVertexStrideMatchesWrittenFloats() {
+        assertEquals(DIE_FLOATS * 4, DIE_STRIDE)
+        assertEquals(9, DIE_FLOATS)
+        assertEquals(36, DIE_STRIDE)
+    }
+
+    @Test
+    fun quadVertexStrideMatchesWrittenFloats() {
+        assertEquals(QUAD_FLOATS * 4, QUAD_STRIDE)
+        assertEquals(9, QUAD_FLOATS)
+        assertEquals(36, QUAD_STRIDE)
+    }
+
+    @Test
     fun atlasGridCoversEverySolid() {
         for (die in Die.entries) {
             val faces = DieMeshBuilder.build(die).faceCount

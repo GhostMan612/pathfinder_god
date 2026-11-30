@@ -91,10 +91,12 @@ private const val SPIN_DECAY = 2.4f
 private const val SPIN_SETTLE = 3.2f
 private const val SETTLE_MS = 1_100L
 private const val DRAMATIC_SETTLE_MS = 1_650L
-private const val DIE_STRIDE = 44
-private const val DIE_FLOATS = 11
-private const val QUAD_STRIDE = 20
-private const val QUAD_FLOATS = 5
+internal const val DIE_STRIDE = 36
+internal const val DIE_FLOATS = 9
+internal const val QUAD_STRIDE = 36
+internal const val QUAD_FLOATS = 9
+private const val QUAD_NORMAL_X = -0.70710678f
+private const val QUAD_NORMAL_W = 0.70710678f
 private const val SH_BAND_COUNT = 3
 // Filament's SH API takes bandCount² float3 coefficients, i.e. 3 bands = 9 * 3 floats.
 private const val SH_COEFFICIENTS = 27
@@ -105,6 +107,7 @@ private const val SH_Y_FLOOR = 1f / 3f
 
 object PitLighting {
     const val KEY_LUX = 52_000f
+    const val FILL_LUX = 9_000f
     const val AMBIENT_LUX = 7_500f
     const val UPPER_RADIANCE = 0.95f
     const val LOWER_RADIANCE = 0.28f
@@ -126,24 +129,6 @@ private class PitBuffers(
     val vertex: VertexBuffer,
     val index: IndexBuffer,
 )
-
-private class PitUpload(var buffer: ByteBuffer? = null) {
-    fun level(rgba: ByteArray): ByteBuffer {
-        val capacity = rgba.size
-        val current = buffer
-        val target = if (current != null && current.capacity() >= capacity) {
-            current
-        } else {
-            ByteBuffer.allocateDirect(capacity)
-        }
-        target.clear()
-        target.put(rgba)
-        target.position(0)
-        target.limit(capacity)
-        buffer = target
-        return target
-    }
-}
 
 private class PitRig {
     var engine: Engine? = null
@@ -172,6 +157,7 @@ private class PitRig {
     var groundRenderable = 0
     var discRenderable = 0
     var keyLight = 0
+    var fillLight = 0
     var cameraEntity = 0
     var viewportWidth = 1
     var viewportHeight = 1
@@ -198,7 +184,6 @@ private class PitRig {
     var orbitPitch = PitWorld.DEFAULT_PITCH
     var orbitDistance = PitWorld.DEFAULT_DISTANCE
     var destroyed = false
-    var upload: PitUpload? = null
     var msaaActive = false
 
     val frame = object : Choreographer.FrameCallback {
@@ -315,7 +300,6 @@ private class PitRig {
         if (destroyed) return
         destroyed = true
         pause()
-        upload = null
         val activeEngine = engine ?: return
         swapChain?.let { runCatching { activeEngine.destroySwapChain(it) } }
         swapChain = null
@@ -423,6 +407,12 @@ private class PitRig {
             runCatching { EntityManager.get().destroy(keyLight) }
         }
         keyLight = 0
+        if (fillLight != 0) {
+            runCatching { scene.removeEntity(fillLight) }
+            runCatching { engine.getLightManager().destroy(fillLight) }
+            runCatching { EntityManager.get().destroy(fillLight) }
+        }
+        fillLight = 0
         if (cameraEntity != 0) {
             runCatching { engine.destroyCameraComponent(cameraEntity) }
             runCatching { EntityManager.get().destroy(cameraEntity) }
@@ -656,7 +646,9 @@ private fun PitRig.install(assets: PitAssets) {
 
 private fun PitRig.boot(assets: PitAssets) {
     runCatching { Filament.init() }
-    val engine = Engine.create()
+    val config = Engine.Config()
+    config.enableMultipleDirectionalLights = true
+    val engine = Engine.Builder().config(config).build()
     this.engine = engine
     val renderer = engine.createRenderer()
     this.renderer = renderer
@@ -728,6 +720,15 @@ private fun PitRig.installLighting(engine: Engine, scene: Scene) {
         .shadowOptions(shadows)
         .build(engine, lightEntity)
     scene.addEntity(lightEntity)
+    val fillEntity = EntityManager.get().create()
+    fillLight = fillEntity
+    LightManager.Builder(LightManager.Type.DIRECTIONAL)
+        .color(0.72f, 0.82f, 1f)
+        .intensity(PitLighting.FILL_LUX)
+        .direction(-0.65f, -0.30f, 0.70f)
+        .castShadows(false)
+        .build(engine, fillEntity)
+    scene.addEntity(fillEntity)
 }
 
 @Suppress("DEPRECATION")
@@ -899,6 +900,10 @@ private fun buildQuad(engine: Engine, quad: PitQuad): PitBuffers {
         data.put(quad.positions[v * 3])
         data.put(quad.positions[v * 3 + 1])
         data.put(quad.positions[v * 3 + 2])
+        data.put(QUAD_NORMAL_X)
+        data.put(0f)
+        data.put(0f)
+        data.put(QUAD_NORMAL_W)
         data.put(quad.uvs[v * 2])
         data.put(quad.uvs[v * 2 + 1])
     }
@@ -914,10 +919,17 @@ private fun buildQuad(engine: Engine, quad: PitQuad): PitBuffers {
             QUAD_STRIDE,
         )
         .attribute(
+            VertexBuffer.VertexAttribute.TANGENTS,
+            0,
+            VertexBuffer.AttributeType.FLOAT4,
+            12,
+            QUAD_STRIDE,
+        )
+        .attribute(
             VertexBuffer.VertexAttribute.UV0,
             0,
             VertexBuffer.AttributeType.FLOAT2,
-            12,
+            28,
             QUAD_STRIDE,
         )
         .build(engine)
@@ -934,31 +946,24 @@ private fun PitRig.uploadMips(
     val texture = Texture.Builder()
         .width(base.width)
         .height(base.height)
-        .levels(levels.size)
+        .levels(1)
         .format(
             if (srgb) Texture.InternalFormat.SRGB8_A8 else Texture.InternalFormat.RGBA8,
         )
         .sampler(Texture.Sampler.SAMPLER_2D)
         .build(engine)
-    val pool = upload ?: PitUpload().also { upload = it }
-    levels.forEachIndexed { index, level ->
-        val buffer = pool.level(level.rgba)
-        texture.setImage(
-            engine,
-            index,
-            0,
-            0,
-            0,
-            0,
-            0,
-            1,
-            Texture.PixelBufferDescriptor(
-                buffer,
-                Texture.Format.RGBA,
-                Texture.Type.UBYTE,
-            ),
-        )
-    }
+    val buffer = ByteBuffer.allocateDirect(base.rgba.size)
+    buffer.put(base.rgba)
+    buffer.flip()
+    texture.setImage(
+        engine,
+        0,
+        Texture.PixelBufferDescriptor(
+            buffer,
+            Texture.Format.RGBA,
+            Texture.Type.UBYTE,
+        ),
+    )
     return texture
 }
 
@@ -981,7 +986,7 @@ private fun PitRig.releaseDisc() {
 
 private fun clampSampler(): TextureSampler {
     val sampler = TextureSampler(
-        TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+        TextureSampler.MinFilter.LINEAR,
         TextureSampler.MagFilter.LINEAR,
         TextureSampler.WrapMode.CLAMP_TO_EDGE,
     )
@@ -991,7 +996,7 @@ private fun clampSampler(): TextureSampler {
 
 private fun tilingSampler(): TextureSampler {
     val sampler = TextureSampler(
-        TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+        TextureSampler.MinFilter.LINEAR,
         TextureSampler.MagFilter.LINEAR,
         TextureSampler.WrapMode.REPEAT,
     )
