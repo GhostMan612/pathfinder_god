@@ -5,6 +5,8 @@
 
 """Tests for EncounterBuilderAgent deterministic PF2e XP math."""
 
+import random
+
 import pytest
 
 from app.agents.encounter_builder import (
@@ -385,3 +387,69 @@ class TestGreedyXpFallback:
         assert len(result.monsters) == 1
         assert result.monsters[0].level == 4
         assert result.monsters[0].count == 4
+
+
+class TestSeededHp:
+    def _agent(self):
+        from app.agents.encounter_builder import EncounterBuilderAgent
+
+        return EncounterBuilderAgent(None, None)
+
+    def test_roll_hp_same_seed_same_result(self):
+        """Same seed in gives identical HP out."""
+        agent = self._agent()
+        content = "Ogre HP 10d8+20, AC 14"
+        assert agent.roll_hp(content, random.Random(1)) == 69
+        assert agent.roll_hp(content, random.Random(1)) == 69
+
+    def test_roll_hp_different_seed_different_result(self):
+        """Different seeds roll different HP, proving the seed is used."""
+        agent = self._agent()
+        content = "Ogre HP 10d8+20, AC 14"
+        assert agent.roll_hp(content, random.Random(1)) == 69
+        assert agent.roll_hp(content, random.Random(2)) == 52
+
+    async def _build_with_seed(self, seed):
+        from app.agents.encounter_builder import EncounterBuilderAgent
+
+        agent = EncounterBuilderAgent(
+            _FakeLlm('[{"name": "Sample Ogre", "count": 1}]'),
+            _FakeRetriever([_hit("Sample Ogre", 2, "HP 4d8+4")]),
+        )
+        return await agent.build(
+            party_level=1,
+            party_size=4,
+            threat="low",
+            theme="ogre",
+            rng=random.Random(seed),
+        )
+
+    @pytest.mark.asyncio
+    async def test_build_same_seed_same_hp(self):
+        """Two builds with the same seed produce identical monster HP."""
+        first = await self._build_with_seed(1)
+        second = await self._build_with_seed(1)
+        assert first.monsters[0].hp == 16
+        assert second.monsters[0].hp == 16
+
+    @pytest.mark.asyncio
+    async def test_build_different_seed_different_hp(self):
+        """Two builds with different seeds produce different monster HP."""
+        first = await self._build_with_seed(1)
+        second = await self._build_with_seed(2)
+        assert first.monsters[0].hp == 16
+        assert second.monsters[0].hp == 15
+
+    @pytest.mark.asyncio
+    async def test_build_without_rng_still_rolls(self):
+        """No RNG supplied keeps the old default behavior: HP is rolled."""
+        from app.agents.encounter_builder import EncounterBuilderAgent
+
+        agent = EncounterBuilderAgent(
+            _FakeLlm('[{"name": "Sample Ogre", "count": 1}]'),
+            _FakeRetriever([_hit("Sample Ogre", 2, "HP 4d8+4")]),
+        )
+        result = await agent.build(
+            party_level=1, party_size=4, threat="low", theme="ogre"
+        )
+        assert 8 <= result.monsters[0].hp <= 36
