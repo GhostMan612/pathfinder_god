@@ -10,6 +10,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.db.connect import connect as connect_db
 from app.rag._fts import build_match_query as _safe_match_query
 
 _1E_ALIASES = {"1e", "pf1", "pf1e", "pathfinder 1e", "pathfinder1", "pathfinder first edition"}
@@ -98,9 +99,7 @@ def _connect(path: Path) -> sqlite3.Connection | None:
     if not path.is_file():
         return None
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10.0)
-        conn.execute("PRAGMA busy_timeout = 10000")
-        return conn
+        return connect_db(path, read_only=True, timeout=10.0)
     except sqlite3.Error:
         return None
 

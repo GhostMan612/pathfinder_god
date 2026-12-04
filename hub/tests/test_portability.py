@@ -499,3 +499,44 @@ async def test_campaign_db_routes(authenticated_client, tmp_path: Path) -> None:
     )
     assert char_import.status_code == 200, char_import.text
     assert char_import.json()["name"] == "SAMPLE HERO"
+
+
+def test_export_campaign_db_under_wal_is_complete_and_current(
+    tmp_path: Path,
+) -> None:
+    """Exports stay complete once the live DB runs in WAL mode (M1 + N7).
+
+    The row below is written after the repo opened the live DB, so under
+    WAL it sits in the -wal file until checkpoint; a raw byte copy of
+    campaign.db would miss it. The export must carry it, and the exported
+    file must pass integrity_check on its own.
+    """
+    repo = CampaignRepository(str(tmp_path / "campaign.db"))
+    seeded = _seed_campaign(repo)
+    repo.upsert_npc(
+        seeded["campaign"].id, "SAMPLE WAL NPC", disposition="wary"
+    )
+    with closing(sqlite3.connect(repo.db_path)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+    payload = export_campaign_db(repo, seeded["campaign"].id)
+    path = tmp_path / "campaign_wal_export.db"
+    path.write_bytes(payload)
+
+    with closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        names = {
+            row["name"] for row in conn.execute("SELECT name FROM npcs")
+        }
+        assert "SAMPLE WAL NPC" in names
+        assert "SAMPLE MERCHANT" in names
+
+
+def test_campaign_db_import_rejects_missing_file(tmp_path: Path) -> None:
+    repo = CampaignRepository(str(tmp_path / "campaign.db"))
+    # A read-only open of a missing file must be a clean PortabilityError,
+    # not a raw sqlite3.OperationalError (HTTP 500) or a silently created
+    # empty file.
+    with pytest.raises(PortabilityError):
+        import_campaign_db(repo, str(tmp_path / "does-not-exist.db"))

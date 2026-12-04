@@ -38,6 +38,7 @@ except Exception:  # fleet unavailable (tests without aiohttp) — caller degrad
     fleet_fetch = None  # type: ignore
 
 from app.config import get_settings
+from app.db.connect import connect as connect_db
 
 AON1E_SEARCH = "https://www.aonprd.com/Search.aspx?query="
 PRD_SPELL = "https://paizo.com/pathfinderRPG/prd/coreRulebook/spells/"
@@ -88,7 +89,7 @@ def _db_path() -> str | None:
 def _exact(db: str, term: str, edition: str) -> dict | None:
     # Read-only URI: this path only reads, and opening the shared 58 MB rules
     # DB read-write let it take a write lock the retrievers then contend with.
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10.0)
+    conn = connect_db(db, read_only=True, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
@@ -108,6 +109,12 @@ def _exact(db: str, term: str, edition: str) -> dict | None:
 
 
 def _store(db: str, row: dict) -> None:
+    # Deliberately NOT routed through connect_db: this opens the legacy
+    # rules DB read-write from a request path (audit M2 — the shipped file
+    # carries journal_mode=OFF, so a crash mid-write has no rollback
+    # journal). Applying the shared helper here would silently rewrite
+    # that shared asset's persistent journal_mode to WAL. M2 owns this
+    # site; this PR leaves it exactly as it was.
     conn = sqlite3.connect(db)
     try:
         cur = conn.execute(

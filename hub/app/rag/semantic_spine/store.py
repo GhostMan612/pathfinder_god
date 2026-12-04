@@ -22,6 +22,8 @@ try:
 except ImportError:
     sqlite_vec = None
 
+from app.db.connect import connect as connect_db
+
 from .chunker import chunk_rule
 from .model import (
     ChunkRecord,
@@ -98,7 +100,7 @@ class SemanticStore:
 
     @staticmethod
     def _readonly(path: Path) -> sqlite3.Connection:
-        return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=8.0)
+        return connect_db(path, read_only=True, timeout=8.0)
 
     def status(self, *, deep: bool = True) -> dict[str, str]:
         return self._status(deep=deep)
@@ -155,8 +157,7 @@ class SemanticStore:
         chunk_count = 0
         last_rowid = 0
 
-        with closing(sqlite3.connect(staging)) as dst:
-            dst.execute("PRAGMA synchronous=NORMAL")
+        with closing(connect_db(staging)) as dst:
             dst.execute("CREATE TABLE IF NOT EXISTS manifest(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             dst.execute(
                 "CREATE TABLE IF NOT EXISTS entries ("
