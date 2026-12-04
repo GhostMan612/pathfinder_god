@@ -174,9 +174,6 @@
     <string name="campaign_field_name">Name</string>
     <string name="campaign_field_description">Description</string>
     <string name="campaign_fab">New campaign</string>
-    <string name="campaign_mock_event_felled">The fighter felled the goblin chief with a critical strike.</string>
-    <string name="campaign_mock_event_stabilized">The cleric stabilized the dying rogue.</string>
-    <string name="campaign_mock_event_vault">The party claimed the crypt vault.</string>
     <string name="campaign_create_failed">Campaign creation failed.</string>
     <string name="campaign_chronicler_silent">Chronicler silent — is the hub awake?</string>
 

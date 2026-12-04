@@ -60,7 +60,7 @@ def stage_scene_for_location(
             return scene
 
     location = repo.get_location(campaign_id, location_id)
-    name = location.name if location is not None else "SAMPLE LOCATION"
+    name = location.name if location is not None else "Unknown Location"
     width, height = 12, 10
     layout = MapLayout(
         width=width,
