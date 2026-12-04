@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from app.config import settings
+from app.db.connect import connect as connect_db
 
 HOMEBREW_DDL = """
 CREATE TABLE IF NOT EXISTS homebrew_entities (
@@ -68,9 +69,8 @@ def ensure_homebrew_schema(target: sqlite3.Connection | Path | str | None = None
         return
     path = Path(target) if target is not None else Path(settings.data_dir) / "campaign.db"
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = connect_db(path)
     try:
-        conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(HOMEBREW_DDL)
         conn.commit()
     finally:
@@ -102,9 +102,8 @@ class HomebrewRepository:
 
     @contextmanager
     def _connection(self):
-        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn = connect_db(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
         try:
             yield conn
             conn.commit()

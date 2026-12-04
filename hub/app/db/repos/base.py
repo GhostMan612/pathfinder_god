@@ -25,6 +25,7 @@ from app.agents.encounter_state import (
     validate_transition,
 )
 from app.config import settings
+from app.db.connect import connect as connect_db
 from app.rag._fts import build_match_query
 
 logger = logging.getLogger(__name__)
@@ -338,12 +339,12 @@ class BaseRepository:
             # The outer transaction owns commit/rollback/close.
             yield active
             return
-        conn = sqlite3.connect(self.db_path)
+        conn = connect_db(self.db_path)
         conn.row_factory = sqlite3.Row
-        # SQLite ignores ON DELETE CASCADE unless foreign keys are enabled per
+        # foreign_keys is ON via connect_db (WAL + 5 PRAGMAs). SQLite
+        # ignores ON DELETE CASCADE unless foreign keys are enabled per
         # connection. Without this, reset_campaign() deleted the campaigns row
         # and left every child row orphaned.
-        conn.execute("PRAGMA foreign_keys = ON")
         try:
             yield conn
             conn.commit()
@@ -368,11 +369,12 @@ class BaseRepository:
         if self._active_connection() is not None:
             yield
             return
-        conn = sqlite3.connect(self.db_path)
+        conn = connect_db(self.db_path)
         token = None
         try:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys = ON")
+            # foreign_keys is ON via connect_db; BEGIN IMMEDIATE must run
+            # after the PRAGMAs, before any statement opens the transaction.
             # Begin may fail (e.g. SQLITE_BUSY). Keep it inside finally so
             # the connection still closes when no transaction was started.
             conn.execute("BEGIN IMMEDIATE")

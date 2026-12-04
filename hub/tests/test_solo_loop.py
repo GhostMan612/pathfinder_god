@@ -481,7 +481,11 @@ def test_repository_transaction_closes_connection_if_begin_fails(
 
     failed = FailedBegin()
     with monkeypatch.context() as patch:
-        patch.setattr("app.db.repository.sqlite3.connect", lambda path: failed)
+        # The shared connect helper passes timeout= as a keyword argument.
+        patch.setattr(
+            "app.db.repository.sqlite3.connect",
+            lambda path, *args, **kwargs: failed,
+        )
         with pytest.raises(sqlite3.OperationalError, match="locked"), repo.transaction():
             pytest.fail("transaction should not begin")
     assert failed.closed
