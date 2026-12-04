@@ -2284,7 +2284,7 @@ class SoloLoop:
                 monster_specs.append(await self._build_monster_spec(name, party_level))
         elif theme:
             monster_specs = await self._build_encounter_specs(
-                theme, threat, party_level, party_size
+                theme, threat, party_level, party_size, rng=rng
             )
         if not monster_specs:
             monster_specs = [
@@ -2415,7 +2415,12 @@ class SoloLoop:
         }
 
     async def _build_encounter_specs(
-        self, theme: str, threat: str, party_level: int, party_size: int
+        self,
+        theme: str,
+        threat: str,
+        party_level: int,
+        party_size: int,
+        rng: random.Random | None = None,
     ) -> list[dict]:
         try:
             from app.agents.encounter_builder import EncounterBuilderAgent
@@ -2427,6 +2432,7 @@ class SoloLoop:
                 party_size=max(1, party_size),
                 threat=threat,
                 theme=theme,
+                rng=rng,
             )
             specs: list[dict] = []
             for monster in result.monsters:
