@@ -119,6 +119,7 @@ class WorldBuilderAgent:
             temperature=0.3,
             num_predict=1500,
             validate=_validate,
+            attempt_timeout_s=self._settings.llm_builder_attempt_timeout_s,
         )
         if outcome.data is None or "model" not in validated:
             logger.info("WorldBuilder validation failed: %s", outcome.errors)

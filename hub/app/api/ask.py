@@ -12,7 +12,7 @@ import asyncio
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.processors import (
@@ -27,6 +27,7 @@ from app.agents.solo_loop import SoloLoop
 from app.api.campaign import build_solo_loop
 from app.api.deps import get_repo
 from app.api.security import websocket_authorized
+from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.orchestrator import LLMOrchestrator
 
@@ -69,13 +70,20 @@ async def ask_endpoint(
 ) -> AskResponse:
     orchestrator = LLMOrchestrator(repo)
     try:
-        result = await orchestrator.generate(
-            prompt=request.query,
-            edition=request.edition,
-            mode=request.mode,
-            history=request.history,
-            campaign_id=request.campaign_id,
-        )
+        try:
+            result = await asyncio.wait_for(
+                orchestrator.generate(
+                    prompt=request.query,
+                    edition=request.edition,
+                    mode=request.mode,
+                    history=request.history,
+                    campaign_id=request.campaign_id,
+                ),
+                timeout=get_settings().llm_ask_budget_s,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("POST /ask timed out after %.1fs", get_settings().llm_ask_budget_s)
+            raise HTTPException(status_code=503, detail="Local LLM timed out.") from None
     finally:
         await orchestrator.close()
     return AskResponse(**result.__dict__)

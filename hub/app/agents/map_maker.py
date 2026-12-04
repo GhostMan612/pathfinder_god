@@ -1051,6 +1051,7 @@ class MapMakerAgent:
             temperature=0.3,
             num_predict=800,
             validate=_validate,
+            attempt_timeout_s=self._settings.llm_builder_attempt_timeout_s,
         )
         if outcome.data is None or "layout" not in validated:
             logger.error("MapMaker LLM failed: %s", "; ".join(outcome.errors))

@@ -14,6 +14,7 @@ Tool interface (for GM Storyteller):
 - get_campaign_context(campaign_id) -> {summary, entities, facts}
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -241,6 +242,10 @@ class ContinuityKeeper:
         self.repo = repo
         self.orchestrator = orchestrator
         self.llm = orchestrator.ollama
+        self._settings = get_settings()
+
+    def _remaining(self, deadline: float) -> float:
+        return max(0.0, deadline - asyncio.get_running_loop().time())
 
     async def process_session(
         self,
@@ -248,20 +253,36 @@ class ContinuityKeeper:
         session_num: int,
         session_log: str,
     ) -> SessionSummary:
-        """Run after each session ends. Extract, persist, summarize."""
+        """Run after each session ends. Extract, persist, summarize.
+
+        The four LLM steps share one total budget (llm_continuity_budget_s),
+        the same wait_for(deadline) shape as the solo-turn budget. A timeout
+        propagates like any other LLM failure: the caller logs it and no
+        session record is saved, so a timed-out session is never persisted
+        as if it completed. Steps already finished keep their own rows
+        (entities upserted before a later step times out), exactly as when
+        the LLM raises mid-session today.
+        """
         logger.info(f"Processing continuity for campaign {campaign_id}, session {session_num}")
+        deadline = asyncio.get_running_loop().time() + self._settings.llm_continuity_budget_s
 
         # 1. Extract entities
-        entities = await self._extract_entities(session_log)
+        entities = await asyncio.wait_for(
+            self._extract_entities(session_log), timeout=self._remaining(deadline)
+        )
 
         # 2. Upsert to DB
         await self._upsert_entities(campaign_id, session_num, entities)
 
         # 3. Generate narrative summary
-        summary = await self._generate_summary(session_log, entities)
+        summary = await asyncio.wait_for(
+            self._generate_summary(session_log, entities), timeout=self._remaining(deadline)
+        )
 
         # 4. Extract key facts
-        facts = await self._extract_facts(session_log, entities)
+        facts = await asyncio.wait_for(
+            self._extract_facts(session_log, entities), timeout=self._remaining(deadline)
+        )
 
         # 5. Persist session record
         self.repo.save_session(
@@ -275,7 +296,11 @@ class ContinuityKeeper:
         # 6. Fold this session into the campaign's evergreen chronicle so the
         # GM can carry continuity forward without stuffing every log into the
         # prompt. FTS5 sessions_fts is already kept in sync by a trigger.
-        await self._refresh_chronicle(campaign_id, summary)
+        # _refresh_chronicle swallows its own failures (including a timeout)
+        # and logs them, so a slow chronicle merge never fails the session.
+        await asyncio.wait_for(
+            self._refresh_chronicle(campaign_id, summary), timeout=self._remaining(deadline)
+        )
 
         return SessionSummary(summary=summary, facts=facts, entities=entities)
 
@@ -549,11 +574,14 @@ class ContinuityAgent:
             return SessionJournal(campaign_name=campaign_name, summary="", event_count=0)
         log = "\n".join(f"- {e}" for e in clean)
         try:
-            summary = await self._llm.generate(
-                prompt=f"{CHRONICLER_SYSTEM}\n\nCampaign: {campaign_name}\n\nEvents:\n{log}",
-                model=self._settings.model_for("continuity"),
-                temperature=0.4,
-                num_predict=400,
+            summary = await asyncio.wait_for(
+                self._llm.generate(
+                    prompt=f"{CHRONICLER_SYSTEM}\n\nCampaign: {campaign_name}\n\nEvents:\n{log}",
+                    model=self._settings.model_for("continuity"),
+                    temperature=0.4,
+                    num_predict=400,
+                ),
+                timeout=self._settings.llm_continuity_budget_s,
             )
         except Exception as e:
             # Returning an empty SessionJournal here reported success: the
