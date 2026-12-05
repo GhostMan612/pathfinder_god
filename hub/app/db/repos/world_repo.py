@@ -8,7 +8,9 @@ class WorldRepo(BaseRepository):
     def get_npcs(self, campaign_id: int) -> list[NPC]:
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM npcs WHERE campaign_id = ? ORDER BY name",
+                "SELECT id, campaign_id, name, alias, role, level, ancestry,"
+                " class, location_id, disposition, notes, first_seen_session,"
+                " last_seen_session FROM npcs WHERE campaign_id = ? ORDER BY name",
                 (campaign_id,),
             ).fetchall()
             return [self._npc_from_row(dict(r)) for r in rows]

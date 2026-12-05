@@ -70,6 +70,16 @@ class DetailedHealthResponse(BaseModel):
     checks: dict[str, str]
 
 
+class VersionResponse(BaseModel):
+    version: str
+    environment: str
+    ollama_model: str
+    python_version: str
+    platform: str
+    build_date: str
+
+
+
 # ─── Global Metrics ───
 
 _start_time = time.time()
@@ -376,17 +386,17 @@ async def metrics_json():
     return MetricsResponse(**get_metrics())
 
 
-@router.get("/version", tags=["monitoring"])
-async def version(settings: Settings = Depends(get_settings)):
+@router.get("/version", tags=["monitoring"], response_model=VersionResponse)
+async def version(settings: Settings = Depends(get_settings)) -> VersionResponse:
     """Version information."""
-    return {
-        "version": settings.version,
-        "environment": settings.environment,
-        "ollama_model": settings.ollama_model,
-        "python_version": sys.version.split()[0],
-        "platform": platform.platform(),
-        "build_date": datetime.now(UTC).isoformat(),
-    }
+    return VersionResponse(
+        version=settings.version,
+        environment=settings.environment,
+        ollama_model=settings.ollama_model,
+        python_version=sys.version.split()[0],
+        platform=platform.platform(),
+        build_date=datetime.now(UTC).isoformat(),
+    )
 
 
 # ─── Request Tracking Middleware Integration ───
