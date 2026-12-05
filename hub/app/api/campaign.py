@@ -11,7 +11,7 @@ import logging
 import os
 import tempfile
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -44,6 +44,7 @@ from app.db.portability import (
     import_character_db,
 )
 from app.db.repository import (
+    NPC,
     CampaignNotFoundError,
     CampaignRepository,
     RevisionConflictError,
@@ -58,6 +59,124 @@ audit_logger = AuditLogger()
 router = APIRouter(prefix="/campaign", tags=["campaign"])
 
 
+# ── Allow-listed read shapes (M6-API) ──────────────────────────────────
+# GET /party used to return `repo.get_party()` dicts verbatim — a SELECT *
+# row dump including the internal sync tokens idempotency_key /
+# idempotency_hash — and GET /npcs dumped every dataclass field via
+# `dict(npc.__dict__)`, including the internal location_id FK. These models
+# are the only fields that reach the wire. `stats_json` is parsed to `stats`
+# (the shape PartySyncRequest already sends); the raw JSON string and the
+# sync tokens never leave the hub.
+
+
+class PartyMemberResponse(BaseModel):
+    """One party member as the spoke (and any client) is allowed to see."""
+
+    id: int
+    campaign_id: int
+    uuid: str | None = None
+    name: str
+    player_name: str | None = None
+    class_: str | None = Field(None, alias="class")
+    level: int
+    ancestry: str | None = None
+    background: str | None = None
+    stats: dict[str, Any] | None = None
+    revision: int
+    created_at: str
+    updated_at: str
+    model_config = {"populate_by_name": True}
+
+
+def _party_member_response(row: dict) -> PartyMemberResponse:
+    stats = row.get("stats_json")
+    if isinstance(stats, str):
+        try:
+            stats = json.loads(stats)
+        except (TypeError, ValueError):
+            stats = None
+    if not isinstance(stats, dict):
+        stats = None
+    return PartyMemberResponse(
+        id=row["id"],
+        campaign_id=row["campaign_id"],
+        uuid=row.get("uuid"),
+        name=row["name"],
+        player_name=row.get("player_name"),
+        class_=row.get("class"),
+        level=row["level"] if row.get("level") is not None else 1,
+        ancestry=row.get("ancestry"),
+        background=row.get("background"),
+        stats=stats,
+        revision=row.get("revision") or 1,
+        created_at=row.get("created_at") or "",
+        updated_at=row.get("updated_at") or "",
+    )
+
+
+class NPCResponse(BaseModel):
+    """One NPC as clients are allowed to see it.
+
+    `location_id` is an internal FK and is deliberately absent; the old
+    `dict(npc.__dict__)` dump exposed it (and emitted the dataclass field
+    name `class_` instead of `class`).
+    """
+
+    id: int
+    campaign_id: int
+    name: str
+    alias: str | None = None
+    role: str
+    level: int | None = None
+    ancestry: str | None = None
+    class_: str | None = Field(None, alias="class")
+    disposition: str
+    notes: str | None = None
+    first_seen_session: int | None = None
+    last_seen_session: int | None = None
+    model_config = {"populate_by_name": True}
+
+
+def _npc_response(npc: NPC) -> NPCResponse:
+    return NPCResponse(
+        id=npc.id,
+        campaign_id=npc.campaign_id,
+        name=npc.name,
+        alias=npc.alias,
+        role=npc.role,
+        level=npc.level,
+        ancestry=npc.ancestry,
+        class_=npc.class_,
+        disposition=npc.disposition,
+        notes=npc.notes,
+        first_seen_session=npc.first_seen_session,
+        last_seen_session=npc.last_seen_session,
+    )
+
+
+class IdNameResponse(BaseModel):
+    """Shared `{"id", "name"}` shape for POST /party and POST /npcs."""
+
+    id: int
+    name: str
+
+
+class CampaignImportResponse(BaseModel):
+    campaign_id: int
+    name: str
+    replaced: bool
+    source_campaign_id: int
+
+
+class CharacterImportResponse(BaseModel):
+    campaign_id: int
+    name: str
+    party_member_id: int
+    combatant_id: int | None = None
+    npc_id: int | None = None
+    source_campaign: str | None = None
+
+
 class CampaignNote(BaseModel):
     # Bounded: both fields are appended verbatim into sessions.raw_log and then
     # re-spliced into the GM system prompt, so an unbounded string grew the
@@ -67,8 +186,20 @@ class CampaignNote(BaseModel):
 
 
 class CampaignStateResponse(BaseModel):
-    party: list[dict]
+    # party is allow-listed (M6-API): the repo's raw get_party() dicts used
+    # to flow straight through here, sync tokens included.
+    party: list[PartyMemberResponse]
     notes: list[dict]
+
+
+def _campaign_state_response(state: dict) -> CampaignStateResponse:
+    """Map a `get_campaign_state()` dict onto the allow-listed shape."""
+    return CampaignStateResponse(
+        party=[
+            _party_member_response(row) for row in state.get("party") or []
+        ],
+        notes=state.get("notes") or [],
+    )
 
 
 class NoteRequest(BaseModel):
@@ -154,7 +285,7 @@ async def get_campaign(
         ip=get_client_ip(request) if request else "unknown"
     )
     state = repo.get_campaign_state(campaign_id)
-    return CampaignStateResponse(**state)
+    return _campaign_state_response(state)
 
 
 @router.post("/note", response_model=CampaignStateResponse)
@@ -193,7 +324,7 @@ async def add_campaign_note(
     background_tasks.add_task(_safe_process)
 
     state = repo.get_campaign_state(campaign_id)
-    return CampaignStateResponse(**state)
+    return _campaign_state_response(state)
 
 
 @router.post("/reset", response_model=CampaignStateResponse)
@@ -213,7 +344,7 @@ async def reset_campaign(
     repo.reset_campaign(campaign_id)
     repo.get_or_create_campaign(campaign_id)
     state = repo.get_campaign_state(campaign_id)
-    return CampaignStateResponse(**state)
+    return _campaign_state_response(state)
 
 
 @router.post("/summarize-session", response_model=SummarizeSessionResponse)
@@ -515,7 +646,7 @@ async def import_campaign(
     )
     
     state = repo.get_campaign_state(campaign_id)
-    return CampaignStateResponse(**state)
+    return _campaign_state_response(state)
 
 
 @router.get("/backup", response_class=Response, tags=["campaign", "export"])
@@ -577,7 +708,7 @@ async def export_campaign_database(
     )
 
 
-@router.post("/import-db", tags=["campaign", "import"])
+@router.post("/import-db", tags=["campaign", "import"], response_model=CampaignImportResponse)
 async def import_campaign_database(
     file: UploadFile = File(...),
     campaign_id: int = Query(1, ge=1, le=2147483647),
@@ -585,7 +716,7 @@ async def import_campaign_database(
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
     request: Request = None,
-):
+) -> CampaignImportResponse:
     """Import a standalone campaign file as a new campaign or replacement."""
     audit_logger.log_data_access(
         user_id=user.get("sub", "unknown"),
@@ -612,7 +743,7 @@ async def import_campaign_database(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         os.unlink(temp_path)
-    return result
+    return CampaignImportResponse(**result)
 
 
 @router.get(
@@ -651,14 +782,14 @@ async def export_character_database(
     )
 
 
-@router.post("/{campaign_id}/characters/import-db", tags=["campaign", "import"])
+@router.post("/{campaign_id}/characters/import-db", tags=["campaign", "import"], response_model=CharacterImportResponse)
 async def import_character_database(
     campaign_id: int,
     file: UploadFile = File(...),
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
     request: Request = None,
-):
+) -> CharacterImportResponse:
     """Add a hero from a character file; existing names are rejected."""
     audit_logger.log_data_access(
         user_id=user.get("sub", "unknown"),
@@ -678,7 +809,7 @@ async def import_character_database(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         os.unlink(temp_path)
-    return result
+    return CharacterImportResponse(**result)
 
 
 class NPCRequest(BaseModel):
@@ -695,23 +826,23 @@ class NPCRequest(BaseModel):
     notes: str | None = Field(None, max_length=4000)
 
 
-@router.get("/npcs")
+@router.get("/npcs", response_model=list[NPCResponse])
 async def list_npcs(
     campaign_id: int = Query(1, ge=1, le=2147483647),
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
-) -> list[dict]:
+) -> list[NPCResponse]:
     npcs = repo.get_npcs(campaign_id)
-    return [dict(npc.__dict__) for npc in npcs]
+    return [_npc_response(npc) for npc in npcs]
 
 
-@router.post("/npcs")
+@router.post("/npcs", response_model=IdNameResponse)
 async def create_npc(
     npc: NPCRequest,
     campaign_id: int = Query(1, ge=1, le=2147483647),
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
-) -> dict:
+) -> IdNameResponse:
     npc_id = repo.upsert_npc(
         campaign_id=campaign_id,
         name=npc.name,
@@ -723,7 +854,7 @@ async def create_npc(
         disposition=npc.disposition,
         notes=npc.notes,
     )
-    return {"id": npc_id, "name": npc.name}
+    return IdNameResponse(id=npc_id, name=npc.name)
 
 
 class PartyMemberRequest(BaseModel):
@@ -803,31 +934,31 @@ def _handle_party_sync(
         )
 
 
-@router.get("/party")
+@router.get("/party", response_model=list[PartyMemberResponse])
 async def list_party(
     campaign_id: int = Query(1, ge=1, le=2147483647),
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
-) -> list[dict]:
-    return repo.get_party(campaign_id)
+) -> list[PartyMemberResponse]:
+    return [_party_member_response(row) for row in repo.get_party(campaign_id)]
 
 
-@router.get("/{campaign_id}/party")
+@router.get("/{campaign_id}/party", response_model=list[PartyMemberResponse])
 async def list_campaign_party(
     campaign_id: int = FastApiPath(..., ge=1, le=2147483647),
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
-) -> list[dict]:
-    return repo.get_party(campaign_id)
+) -> list[PartyMemberResponse]:
+    return [_party_member_response(row) for row in repo.get_party(campaign_id)]
 
 
-@router.post("/party")
+@router.post("/party", response_model=IdNameResponse)
 async def add_party_member(
     member: PartyMemberRequest,
     campaign_id: int = Query(1, ge=1, le=2147483647),
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
-) -> dict:
+) -> IdNameResponse:
     member_id = repo.upsert_party_member(
         campaign_id=campaign_id,
         name=member.name,
@@ -838,7 +969,7 @@ async def add_party_member(
         background=member.background,
         stats=member.stats,
     )
-    return {"id": member_id, "name": member.name}
+    return IdNameResponse(id=member_id, name=member.name)
 
 
 @router.post("/{campaign_id}/party/sync", response_model=PartySyncResponse)
