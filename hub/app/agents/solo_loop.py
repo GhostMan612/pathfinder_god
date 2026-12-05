@@ -47,7 +47,7 @@ from app.agents.combat_tracker import (
     gain_dying,
     wounded_value,
 )
-from app.agents.dice_utils import roll_dice
+from app.agents.dice_utils import DiceRoller, roll_dice
 from app.agents.encounter_stage import attach_stage_scene, stage_event
 from app.agents.json_builder import generate_validated_json
 from app.config import get_settings
@@ -91,8 +91,11 @@ def _narration_chunks(text: str) -> list[str]:
 # Character sheets in Android Room are NOT automatically synchronized to
 # party_members.stats_json. A client must explicitly POST /campaign/party
 # with a selected server campaign_id and authorized credentials.
-# Sheet AC is read only when supplied through that endpoint or the repository;
-# these fixed strike constants remain deterministic provisional house rules.
+# Sheet AC, HP, attack bonus, damage dice, skill modifier, and initiative
+# are read when supplied through that endpoint or the repository; the
+# constants below remain the documented safe fallbacks when a sheet value
+# is missing, invalid, or out of range. The skill-check DC is challenge
+# data, not hero-sheet data, so SKILL_CHECK_DC stays the default DC.
 # ──────────────────────────────────────────────────────────────
 HERO_ATTACK_BONUS_BASE = 4
 HERO_DAMAGE_DICE = "1d8+2"
@@ -177,6 +180,103 @@ def _hero_hp_from_stats(stats: dict | None, level: int) -> int:
             if isinstance(value, int) and value > 0:
                 return value
     return hero_max_hp(level)
+
+
+def _hero_stats_from_member(member: dict | None) -> dict | None:
+    """Parsed sheet stats for one party row, or None when absent/unparsable.
+
+    ``get_party`` rows carry ``stats_json`` (a JSON string); in-memory
+    party dicts may carry a plain ``stats`` mapping instead.
+    """
+    if not isinstance(member, dict):
+        return None
+    stats = member.get("stats")
+    if isinstance(stats, dict):
+        return stats
+    stats = member.get("stats_json")
+    if isinstance(stats, str):
+        try:
+            stats = json.loads(stats)
+        except (TypeError, ValueError):
+            return None
+    return stats if isinstance(stats, dict) else None
+
+
+def _sheet_sources(stats: dict | None) -> list[dict]:
+    """Top-level stats plus its ``derived`` block, mirroring the AC reader."""
+    if not isinstance(stats, dict):
+        return []
+    sources = [stats]
+    derived = stats.get("derived")
+    if isinstance(derived, str):
+        try:
+            derived = json.loads(derived)
+        except (ValueError, TypeError):
+            derived = None
+    if isinstance(derived, dict):
+        sources.append(derived)
+    return sources
+
+
+def _sheet_int_from_stats(
+    stats: dict | None, keys: tuple[str, ...], *, low: int, high: int
+) -> int | None:
+    """First in-range integer under ``keys`` (top-level, then ``derived``).
+
+    Booleans and non-integers are not sheet values; out-of-range values
+    fall through so the caller can use its documented fallback.
+    """
+    for source in _sheet_sources(stats):
+        for key in keys:
+            value = source.get(key)
+            if type(value) is int and low <= value <= high:
+                return value
+    return None
+
+
+def _hero_attack_bonus_from_stats(stats: dict | None, level: int) -> int:
+    """Sheet attack bonus when valid; otherwise the level-scaled fallback."""
+    explicit = _sheet_int_from_stats(
+        stats, ("attack_bonus", "strike_bonus", "attackBonus"), low=-5, high=50
+    )
+    return (
+        explicit
+        if explicit is not None
+        else HERO_ATTACK_BONUS_BASE + int(level or 1) // 2
+    )
+
+
+def _hero_damage_dice_from_stats(stats: dict | None) -> str:
+    """Sheet damage dice when it parses; otherwise the fallback dice."""
+    for source in _sheet_sources(stats):
+        for key in ("damage_dice", "damageDice"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                try:
+                    DiceRoller.parse(value)
+                except (TypeError, ValueError, KeyError):
+                    continue
+                return value.strip()
+    return HERO_DAMAGE_DICE
+
+
+def _hero_skill_modifier_from_stats(stats: dict | None) -> int:
+    """Sheet skill modifier when valid; otherwise the fallback modifier."""
+    explicit = _sheet_int_from_stats(
+        stats, ("skill_modifier", "skillModifier"), low=-5, high=50
+    )
+    return explicit if explicit is not None else HERO_SKILL_MODIFIER
+
+
+def _hero_initiative_bonus_from_stats(stats: dict | None) -> int:
+    """Sheet initiative bonus when valid; otherwise the fallback bonus."""
+    explicit = _sheet_int_from_stats(
+        stats,
+        ("initiative_bonus", "initiativeBonus", "initiative"),
+        low=-5,
+        high=20,
+    )
+    return explicit if explicit is not None else HERO_INITIATIVE_BONUS
 
 
 def _encounter_monster_ac(level: int, template: str = "normal") -> int:
@@ -1260,6 +1360,7 @@ class SoloLoop:
                 campaign_id,
                 encounter,
                 action,
+                party,
                 rng,
                 dice_rolls,
                 notes,
@@ -1300,7 +1401,7 @@ class SoloLoop:
         else:
             dc = int(state.get("dc") or SKILL_CHECK_DC)
             success = self._roll_skill_check(
-                rng, dice_rolls, notes, dc=dc, label="Door check"
+                rng, dice_rolls, notes, dc=dc, label="Door check", party=party
             )
             notes.append(
                 "The door opens." if success else "The door refuses to budge."
@@ -1355,7 +1456,7 @@ class SoloLoop:
 
         dc = int(state.get("dc") or SKILL_CHECK_DC)
         success = self._roll_skill_check(
-            rng, dice_rolls, notes, dc=dc, label="Trap check"
+            rng, dice_rolls, notes, dc=dc, label="Trap check", party=party
         )
         state["armed"] = False
         if not success:
@@ -1429,6 +1530,7 @@ class SoloLoop:
         campaign_id: int,
         encounter: Any,
         action: str,
+        party: list[dict],
         rng: random.Random,
         dice_rolls: list[dict],
         notes: list[str],
@@ -1451,7 +1553,7 @@ class SoloLoop:
             notes.append(f"{name} refuses and turns hostile.")
         elif persuade:
             success = self._roll_skill_check(
-                rng, dice_rolls, notes, label="Diplomacy check"
+                rng, dice_rolls, notes, label="Diplomacy check", party=party
             )
             status = "resolved" if success else "failed"
             new_disposition = "friendly" if success else "hostile"
@@ -1763,7 +1865,9 @@ class SoloLoop:
             if hp_change:
                 hp_changes.append(hp_change)
         elif kind == "skill":
-            self._resolve_skill(action, rng, dice_rolls, notes, choice=choice)
+            self._resolve_skill(
+                action, rng, dice_rolls, notes, choice=choice, party=party
+            )
         elif kind == "rest":
             self._resolve_rest(campaign_id, rng, dice_rolls, hp_changes, notes)
         elif kind == "move":
@@ -1788,18 +1892,21 @@ class SoloLoop:
             notes.append("No foe in reach to attack.")
             return None, None
         hero_level = 1
+        hero_stats: dict | None = None
         if party:
             try:
                 hero_level = int(party[0].get("level") or 1)
             except (TypeError, ValueError):
                 hero_level = 1
-        attack_bonus = HERO_ATTACK_BONUS_BASE + hero_level // 2
+            hero_stats = _hero_stats_from_member(party[0])
+        attack_bonus = _hero_attack_bonus_from_stats(hero_stats, hero_level)
+        damage_dice = _hero_damage_dice_from_stats(hero_stats)
         d20 = rng.randint(1, 20)
         attack_roll = d20 + attack_bonus
-        damage_total, damage_rolls, _ = roll_dice(HERO_DAMAGE_DICE, rng=rng)
+        damage_total, damage_rolls, _ = roll_dice(damage_dice, rng=rng)
         dice_rolls.append({"notation": "d20", "rolls": [d20], "total": attack_roll})
         dice_rolls.append(
-            {"notation": HERO_DAMAGE_DICE, "rolls": damage_rolls, "total": damage_total}
+            {"notation": damage_dice, "rolls": damage_rolls, "total": damage_total}
         )
         result = CombatTrackerAgent.resolve_strike(
             attack_roll=attack_roll,
@@ -1845,14 +1952,18 @@ class SoloLoop:
         *,
         dc: int = SKILL_CHECK_DC,
         label: str = "Skill check",
+        party: list[dict] | None = None,
     ) -> bool:
         """Roll one d20 skill check into the turn's shared dice stream."""
+        skill_modifier = _hero_skill_modifier_from_stats(
+            _hero_stats_from_member(party[0]) if party else None
+        )
         d20 = rng.randint(1, 20)
-        total = d20 + HERO_SKILL_MODIFIER
+        total = d20 + skill_modifier
         dice_rolls.append({"notation": "d20", "rolls": [d20], "total": total})
         success = total >= dc
         notes.append(
-            f"{label}: d20 {d20} + {HERO_SKILL_MODIFIER} = {total} vs DC {dc} — "
+            f"{label}: d20 {d20} + {skill_modifier} = {total} vs DC {dc} — "
             + ("success." if success else "failure.")
         )
         return success
@@ -1864,6 +1975,7 @@ class SoloLoop:
         dice_rolls: list[dict],
         notes: list[str],
         choice: dict[str, Any] | None = None,
+        party: list[dict] | None = None,
     ) -> None:
         dc = SKILL_CHECK_DC
         label = "Skill check"
@@ -1873,7 +1985,7 @@ class SoloLoop:
             except (TypeError, ValueError):
                 dc = SKILL_CHECK_DC
             label = str(choice.get("skill") or label)[:60]
-        self._roll_skill_check(rng, dice_rolls, notes, dc=dc, label=label)
+        self._roll_skill_check(rng, dice_rolls, notes, dc=dc, label=label, party=party)
 
     def _resolve_rest(
         self,
@@ -2176,15 +2288,11 @@ class SoloLoop:
         hero_ids: list[int] = []
         for member in party:
             name = member.get("name") or "Hero"
-            initiative = rng.randint(1, 20) + HERO_INITIATIVE_BONUS
             level = int(member.get("level") or 1)
-            stats = member.get("stats_json")
-            if isinstance(stats, str):
-                try:
-                    stats = json.loads(stats)
-                except (TypeError, ValueError):
-                    stats = None
-            stats = stats if isinstance(stats, dict) else None
+            stats = _hero_stats_from_member(member)
+            initiative = rng.randint(1, 20) + _hero_initiative_bonus_from_stats(
+                stats
+            )
             explicit_ac = _sheet_ac_from_stats(stats)
             match = next((c for c in existing if c.name == name), None)
             if match is not None:
