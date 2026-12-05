@@ -20,6 +20,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from app.agents.session_provenance import validate_session_provenance
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.ollama_client import OllamaClient
@@ -248,7 +249,14 @@ class ContinuityKeeper:
         session_num: int,
         session_log: str,
     ) -> SessionSummary:
-        """Run after each session ends. Extract, persist, summarize."""
+        """Run after each session ends. Extract, persist, summarize.
+
+        Provenance gate first (audit H4): a fabricated session number or
+        session log must never reach the extraction upserts, save_session,
+        or the chronicle refresh. The validator raises and nothing below
+        runs, so a rejection persists nothing.
+        """
+        validate_session_provenance(self.repo, campaign_id, session_num, session_log)
         logger.info(f"Processing continuity for campaign {campaign_id}, session {session_num}")
 
         # 1. Extract entities

@@ -22,6 +22,8 @@ from collections.abc import AsyncGenerator
 from dataclasses import asdict, dataclass, is_dataclass
 from typing import ClassVar, Self
 
+from pydantic import ValidationError
+
 from app.agents.encounter_stage import attach_stage_scene, stage_event
 from app.agents.encounter_state import EncounterStateError
 from app.agents.npc_compiler import NPC_COMPILER_TOOLS, NPCCompilerAgent
@@ -29,6 +31,11 @@ from app.agents.rules_lawyer import (
     ABSTENTION_TEXT,
     RULES_LAWYER_TOOLS,
     RulesLawyerAgent,
+)
+from app.agents.session_provenance import (
+    ProcessSessionArgs,
+    SessionProvenanceError,
+    process_session_tool_definition,
 )
 from app.config import get_settings
 from app.db.repository import CampaignRepository
@@ -692,22 +699,7 @@ class LLMOrchestrator:
 
             # Prepare tool definitions for Ollama
             tools = RULES_LAWYER_TOOLS + NPC_COMPILER_TOOLS + SOLO_LOOP_TOOLS + [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "process_session",
-                        "description": "Process a session log for continuity (entity extraction, summary, facts)",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "campaign_id": {"type": "integer"},
-                                "session_num": {"type": "integer"},
-                                "session_log": {"type": "string"}
-                            },
-                            "required": ["campaign_id", "session_num", "session_log"]
-                        }
-                    }
-                },
+                process_session_tool_definition(),
                 {
                     "type": "function",
                     "function": {
@@ -1103,11 +1095,20 @@ class LLMOrchestrator:
             elif tool_name == "level_up":
                 return await self.npc_compiler.level_up(arguments["character_id"], campaign_id)
             elif tool_name == "process_session":
-                return await self.continuity_keeper.process_session(
-                    arguments["campaign_id"],
-                    arguments["session_num"],
-                    arguments["session_log"]
-                )
+                try:
+                    args = ProcessSessionArgs.model_validate(arguments)
+                except ValidationError as exc:
+                    details = "; ".join(
+                        f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
+                        for err in exc.errors(include_url=False)
+                    )
+                    return {"error": f"invalid process_session arguments: {details}"}
+                try:
+                    return await self.continuity_keeper.process_session(
+                        args.campaign_id, args.session_num, args.session_log
+                    )
+                except SessionProvenanceError as exc:
+                    return {"error": f"session provenance rejected: {exc}"}
             elif tool_name == "get_campaign_context":
                 return self.continuity_keeper.get_campaign_context(arguments["campaign_id"])
             elif tool_name == "search_sessions":
@@ -1287,7 +1288,7 @@ You are a PLAYER'S GM, not a rule server. Your job is to run the table, so:
 You have access to specialist agents as tools. Use them:
 - Rules Lawyer: For ANY rules question. NEVER guess. Call lookup_rule first.
 - NPC Compiler: For generating NPCs/characters. Outputs legal ABC stat blocks.
-- Continuity Keeper: For campaign memory. Call process_session after each session.
+- Continuity Keeper: For campaign memory. Call process_session after each session, with the current or next session number and only the events that actually happened; invented sessions are rejected and persist nothing.
 
 Workflow for a player action:
 1. Player declares action (e.g., "I Trip the ogre")
@@ -1381,11 +1382,23 @@ Citation Fidelity (MANDATORY):
                     + combat
                     + "\n</current_combat_scene>"
                 )
+            latest_session = self.repo.get_latest_session_num(cid)
             parts += (
                 f"\n\nCurrent campaign_id is {cid} - pass it to process_session, "
                 "get_campaign_context, and search_sessions tool calls unless the "
                 "player explicitly says otherwise."
             )
+            if latest_session:
+                parts += (
+                    f"\nLatest recorded session is {latest_session} - pass "
+                    f"{latest_session} or {latest_session + 1} as session_num to "
+                    "process_session; any other number is rejected."
+                )
+            else:
+                parts += (
+                    "\nNo sessions recorded yet - pass 1 as session_num to "
+                    "process_session."
+                )
             return (
                 parts
                 + "\n\nUse this as ground truth. Do not quote it unprompted. If a "

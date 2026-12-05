@@ -95,6 +95,7 @@ class TestProcessSession:
     @pytest.mark.asyncio
     async def test_process_session_persists_entities_and_summary(self, tmp_path):
         repo = CampaignRepository(str(tmp_path / "campaign.db"))
+        repo.get_or_create_campaign(1)
         llm = _KeeperLlm(
             [
                 json.dumps(
