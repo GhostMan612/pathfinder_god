@@ -59,6 +59,11 @@ class RuleRepository(
         includeHomebrewOverride: Boolean = includeHomebrew,
         showDisabled: Boolean = false,
     ): List<RuleFtsEntity> {
+        // On-device search is lexical FTS5 only: no vec0 / vector search is
+        // wired on the spoke, so there is no on-device vector half to the
+        // hub's hybrid search. Do not present this as hybrid/vector search
+        // until vec0 is wired; the hub side degrades to the same lexical
+        // fallback when its sqlite-vec sidecar is degraded.
         val base = searchTiers(query, system, limit).map { it.toOverlay() }
         if (homebrewRepository == null) {
             return base.map { it.toFtsEntity() }

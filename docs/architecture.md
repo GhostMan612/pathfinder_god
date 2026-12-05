@@ -79,7 +79,7 @@ fallback (Ollama → raw excerpts). The two halves share almost no logic beyond 
 
 | Need | Tier 1 (always) | Tier 2 (hub online) |
 |---|---|---|
-| Rules lookup | Bundled FTS5 DB (`RulesDatabase` over `NgaSQLiteOpenHelperFactory`, 250 ms debounced query) | Hub `/rules/search` fallback |
+| Rules lookup | Bundled FTS5 DB (`RulesDatabase` over `NgaSQLiteOpenHelperFactory`, 250 ms debounced query) — lexical-only on device; no vec0/vector search is wired on the spoke, so on-device "hybrid search" is lexical-only until vec0 is wired | Hub `/rules/search` fallback |
 | Generation (PCs/NPCs/campaigns/maps) | — | Hub `/generate/*` + `/stream`, with `retrying` frames and history rehydration |
 | Dice | Full PF2e engine (degrees, exploding `d6!!`, `kh`/`kl`, advantage) + spring Compose canvas or the Filament 3D pit | — |
 | Character / campaign state | Room v3 (`AppDatabase`), vaults and journal | Summary generation needs the hub |
