@@ -16,18 +16,6 @@ interface HomebrewDao {
     @Query("SELECT * FROM homebrew_entities WHERE id = :id")
     suspend fun entityById(id: String): HomebrewEntityLocal?
 
-    @Query(
-        "SELECT * FROM homebrew_entities WHERE (:system IS NULL OR system = :system) " +
-            "AND (:category IS NULL OR category = :category) " +
-            "AND (:query IS NULL OR name LIKE '%' || :query || '%' OR raw_text LIKE '%' || :query || '%') " +
-            "ORDER BY name"
-    )
-    suspend fun searchEntities(
-        query: String?,
-        system: String?,
-        category: String?,
-    ): List<HomebrewEntityLocal>
-
     @Query("SELECT * FROM homebrew_entities ORDER BY name")
     suspend fun allEntities(): List<HomebrewEntityLocal>
 

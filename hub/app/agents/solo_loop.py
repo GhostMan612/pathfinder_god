@@ -1131,10 +1131,6 @@ class SoloLoop:
                 hp_changes,
                 notes,
             )
-        else:
-            notes.append(
-                f"{kind.title()} encounter already active (id {encounter.id})."
-            )
 
         return {
             "encounter": encounter.to_dict(),

@@ -16,9 +16,6 @@ interface MapDao {
     @Query("SELECT * FROM maps ORDER BY created_at DESC")
     fun observeAll(): Flow<List<MapEntity>>
 
-    @Query("SELECT * FROM maps ORDER BY created_at DESC")
-    suspend fun getAll(): List<MapEntity>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: MapEntity)
 

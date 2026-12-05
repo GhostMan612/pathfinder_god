@@ -170,10 +170,6 @@ class RuleSearchViewModel(
         applyOverride(entityId, "PATCH", null, patchJson, notes)
     }
 
-    fun applyReplaceOverride(entityId: String, homebrewEntityId: String) {
-        applyOverride(entityId, "REPLACE", homebrewEntityId, null, "")
-    }
-
     fun disableCoreRule(entityId: String) {
         applyOverride(entityId, "DISABLE", null, null, "")
     }

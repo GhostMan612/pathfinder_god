@@ -152,9 +152,6 @@ class CharacterRepository(
     fun observeCharacters(): Flow<List<CharacterEntity>> =
         dao.observeAll()
 
-    suspend fun getCharacter(id: Long): CharacterEntity? =
-        dao.getById(id)
-
     suspend fun saveCharacter(entity: CharacterEntity): Long =
         dao.upsert(entity)
 
@@ -164,8 +161,6 @@ class CharacterRepository(
     suspend fun deleteCharacter(id: Long) {
         dao.delete(id)
     }
-
-    suspend fun characterCount(): Int = dao.count()
 
     fun selectedCampaignId(): Int? =
         selectedCampaignIdProvider()?.takeIf { it >= 1 }
