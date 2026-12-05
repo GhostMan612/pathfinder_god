@@ -150,6 +150,8 @@ class CharacterViewModel(
                         ?.let { UiText.Message(it) }
                         ?: UiText.Resource(R.string.character_forge_rejected)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 error = UiText.Resource(R.string.character_forge_failed)
             }
