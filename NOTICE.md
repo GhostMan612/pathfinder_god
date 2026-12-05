@@ -18,8 +18,8 @@ without a Paizo license; a commercially distributable build requires a Paizo
 license or a rebuild excluding CUP sources. See `README.md` and
 `docs/database.md#redistribution-terms`.
 
-Note: the device extract ships via Git LFS at
-`spoke_kt/app/src/main/assets/rules/pathfinder_rag.db` and contains
+Note: the device asset ships via Git LFS at
+`spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin` and contains
 CUP-sourced rows. Treat public redistribution of that asset under the same
 CUP restriction above.
 

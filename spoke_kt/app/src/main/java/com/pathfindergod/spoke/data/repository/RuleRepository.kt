@@ -112,13 +112,6 @@ class RuleRepository(
     suspend fun search(query: String, limit: Int = 25): List<RuleFtsEntity> =
         searchTiers(query, null, limit)
 
-    suspend fun searchInSystem(
-        query: String,
-        system: String,
-        limit: Int = 25,
-    ): List<RuleFtsEntity> =
-        searchTiers(query, system, limit)
-
     suspend fun count(query: String): Int {
         if (FtsQuerySanitizer.tokens(query).isEmpty()) {
             return 0

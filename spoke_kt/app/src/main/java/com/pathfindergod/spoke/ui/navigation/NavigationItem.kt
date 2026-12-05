@@ -89,15 +89,6 @@ object Destinations {
     )
 }
 
-val overflowDestinations: List<Destination> = listOf(
-    Destinations.Home,
-    Destinations.Encounter,
-    Destinations.Map,
-    Destinations.God,
-    Destinations.Setup,
-    Destinations.AudioCredits,
-)
-
 enum class NavigationItem(val destination: Destination) {
     DICE(Destinations.Dice),
     COMBAT(Destinations.Combat),

@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 INTERACTIVE_PRIORITY = 0
 BACKGROUND_PRIORITY = 1
 CACHEABLE_TASKS = frozenset(
-    {"builder", "builders", "json", "rules", "reasoning"}
+    {"builder", "builders", "json", "rules"}
 )
 
 

@@ -9,9 +9,6 @@ import com.pathfindergod.spoke.data.security.CredentialVault
 import com.pathfindergod.spoke.data.security.SpokeCredentialVault
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -114,9 +111,6 @@ class HubWebSocketClient(
     @Volatile
     private var socket: WebSocket? = null
 
-    private val _events = MutableSharedFlow<StreamEvent>(extraBufferCapacity = 64)
-    val events: SharedFlow<StreamEvent> = _events.asSharedFlow()
-
     private fun resolveClient(): OkHttpClient = client ?: HubApiFactory.okHttpClient
 
     fun stream(url: String, query: String, edition: String = "both"): Flow<StreamEvent> =
@@ -145,7 +139,6 @@ class HubWebSocketClient(
                     }.getOrNull()
                     if (event != null) {
                         trySend(event)
-                        _events.tryEmit(event)
                     }
                 }
 
@@ -225,7 +218,6 @@ class HubWebSocketClient(
                 }.getOrNull()
                 if (event != null) {
                     trySend(event)
-                    _events.tryEmit(event)
                 }
             }
 

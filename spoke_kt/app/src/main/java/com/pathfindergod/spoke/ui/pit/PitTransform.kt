@@ -41,8 +41,6 @@ object PitTransform {
         return floatArrayOf(v[0] / len, v[1] / len, v[2] / len)
     }
 
-    fun isDirection(v: FloatArray): Boolean = kotlin.math.abs(length(v) - 1f) < 1e-3f
-
     fun rotationFromTo(from: FloatArray, to: FloatArray): FloatArray {
         val a = normalizeDirection(from)
         val b = normalizeDirection(to)
@@ -86,9 +84,6 @@ object PitTransform {
         a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
         a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
     )
-
-    fun conjugate(q: FloatArray): FloatArray =
-        floatArrayOf(-q[0], -q[1], -q[2], q[3])
 
     fun rotate(q: FloatArray, v: FloatArray): FloatArray {
         val u = floatArrayOf(q[0], q[1], q[2])
@@ -137,11 +132,6 @@ object PitTransform {
         val s = kotlin.math.sin(half.toDouble()).toFloat()
         return floatArrayOf(a[0] * s, a[1] * s, a[2] * s, kotlin.math.cos(half.toDouble()).toFloat())
     }
-
-    fun yawPitch(yaw: Float, pitch: Float): FloatArray = multiply(
-        axisAngle(floatArrayOf(0f, 1f, 0f), yaw),
-        axisAngle(floatArrayOf(1f, 0f, 0f), pitch),
-    )
 
     fun slerp(a: FloatArray, b: FloatArray, t: Float): FloatArray {
         var target = b
