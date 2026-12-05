@@ -37,6 +37,15 @@ async def hybrid_search(
     source_path: Path | None = None,
     embedder: Embedder | None = None,
 ) -> list[dict]:
+    """Fuse lexical FTS5 rows with semantic vector hits.
+
+    Designed fallback: when the semantic sidecar is ``degraded`` (built
+    without a working sqlite-vec index - see ``SemanticStore.build``), vector
+    search is skipped outright and the lexical rows are returned as-is. The
+    service stays up on lexical search; the degraded state is surfaced on
+    ``GET /ready`` (``semantic_vec`` check) and in the sidecar manifest, not
+    hidden behind a silent per-query fallthrough.
+    """
     settings = app.config.get_settings()
     if not settings.semantic_enabled:
         return lexical_rows
@@ -59,6 +68,12 @@ async def hybrid_search(
     try:
         store = SemanticStore(index_path, resolved_source)
         status = store.status(deep=False)
+        if status.get("state") == "degraded":
+            logger.warning(
+                "Semantic sidecar is degraded (%s), using lexical fallback by design",
+                status.get("vec_reason", "sqlite-vec unavailable"),
+            )
+            return lexical_rows
         if status.get("state") != "ready":
             logger.warning("Semantic sidecar not ready (%s), using lexical fallback", status.get("state"))
             return lexical_rows
