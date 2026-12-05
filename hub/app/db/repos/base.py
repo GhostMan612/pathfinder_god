@@ -7,25 +7,14 @@ Campaign Repository — SQLite CRUD + queries for Campaign & Continuity data.
 """
 
 import asyncio
-import hashlib
-import json
 import logging
 import sqlite3
-import struct
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, fields
-from pathlib import Path
+from dataclasses import dataclass, field
 
-from app.agents.encounter_state import (
-    TERMINAL_STATUSES,
-    validate_kind,
-    validate_status,
-    validate_transition,
-)
 from app.config import settings
-from app.rag._fts import build_match_query
 
 logger = logging.getLogger(__name__)
 

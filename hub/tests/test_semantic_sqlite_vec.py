@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import sqlite_vec
 
-from app.rag.semantic_spine import RankedRule, RuleRecord
 from app.rag.search import hybrid_search_v2
+from app.rag.semantic_spine import RankedRule, RuleRecord
 
 SCHEMA = Path(__file__).resolve().parents[1] / "scripts" / "schema_rag_v2.sql"
 

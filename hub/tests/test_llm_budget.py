@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from app.config import Settings
 from app.agents.solo_loop import SoloLoop
+from app.config import Settings
 from app.db.repository import CampaignRepository
 from app.llm.gateway import LlmGateway
 

@@ -34,7 +34,10 @@ jobs:
         run: chmod +x gradlew
       - name: Verify Git LFS rulebook extract is real, not a pointer
         working-directory: spoke_kt
-        run: test "$(head -c 15 app/src/main/assets/rules/pathfinder_rag.db)" = "SQLite format 3" || (echo "::error::rules DB is a Git LFS pointer. actions/checkout lfs:true did not materialize it." && exit 1)
+        run: |
+          test -f app/src/main/assets/rules/pathfinder_rag_rules.bin || (echo "::error::rules asset pathfinder_rag_rules.bin is absent. Run: git lfs install && git lfs pull" && exit 1)
+          magic="$(head -c 2 app/src/main/assets/rules/pathfinder_rag_rules.bin | od -An -tx1 | tr -d ' \n')"
+          test "$magic" = "1f8b" || (echo "::error::rules asset is a Git LFS pointer, not the real gzip-compressed SQLite extract. actions/checkout lfs:true did not materialize it." && exit 1)
       - name: Run unit tests
         working-directory: spoke_kt
         run: ./gradlew testDebugUnitTest --no-daemon --console=plain
@@ -58,7 +61,10 @@ jobs:
         run: chmod +x gradlew
       - name: Verify Git LFS rulebook extract is real, not a pointer
         working-directory: spoke_kt
-        run: test "$(head -c 15 app/src/main/assets/rules/pathfinder_rag.db)" = "SQLite format 3" || (echo "::error::rules DB is a Git LFS pointer. actions/checkout lfs:true did not materialize it." && exit 1)
+        run: |
+          test -f app/src/main/assets/rules/pathfinder_rag_rules.bin || (echo "::error::rules asset pathfinder_rag_rules.bin is absent. Run: git lfs install && git lfs pull" && exit 1)
+          magic="$(head -c 2 app/src/main/assets/rules/pathfinder_rag_rules.bin | od -An -tx1 | tr -d ' \n')"
+          test "$magic" = "1f8b" || (echo "::error::rules asset is a Git LFS pointer, not the real gzip-compressed SQLite extract. actions/checkout lfs:true did not materialize it." && exit 1)
       - name: Assemble debug APK and instrumented test APK
         working-directory: spoke_kt
         # Compile androidTest sources in CI; only a connected device can run them.
