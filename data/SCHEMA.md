@@ -9,7 +9,9 @@ scripts all agree.
 
 | File | Contents |
 |---|---|
-| `pathfinder_rag.db` | **Unified 1e + 2e** — the primary DB. Rows carry a `system` column. |
+| `pathfinder_rag_v2.db` | **v2 — the primary DB** (hub serves this first). `entities` + `rules_fts` + `entity_traits` + `entity_edges`, `schema_version` 2 in `meta`. Built by `hub/scripts/build_rag_v2.py` via `rebuild_rags.py`. Full v2 schema: [`../hub/scripts/schema_rag_v2.sql`](../hub/scripts/schema_rag_v2.sql). |
+| `pathfinder_rag_v2_spoke.db` | v2 spoke profile (slimmed, no 1E `other`, no unresolved edges) — the source for the gzipped device asset. |
+| `pathfinder_rag.db` | **Legacy v1** — unified 1e + 2e, single FTS5 `rules` table. Read only when no v2 file exists; built by the superseded `build_rag.py` / `build_2e_rag.py`. |
 | `pathfinder_god.db` | Combined "everything" DB (either edition). |
 | `pathfinder_1e_rag.db` | Pathfinder 1e only. |
 | `pathfinder_2e_rag.db` | Pathfinder 2e only. |
@@ -64,13 +66,19 @@ C:\venv-hub\venv\Scripts\python.exe hub/scripts/rebuild_rags.py
 ```
 
 Pipeline (`hub/scripts/`, all Genesis-headed):
-- `db_normalize.py` — canonical categories, book-like category repair
-  (`Pathfinder Bestiary 3` → `bestiary` + source), HTML strip, longest-wins
-  dedupe preferring known sources.
-- `build_rag.py` — 1e side: fresh `data/pathfinder_rag.db.new`, normalize legacy 1E.
-- `build_2e_rag.py` — 2e side: appends normalized legacy 2E.
-- `rebuild_rags.py` — validates (`integrity_check`, counts), backs up live DB
-  to `pathfinder_rag.db.bak`, swaps, `VACUUM` + `ANALYZE`.
+- `build_rag_v2.py` — the current builder: upstream Foundry data in
+  `external/` → v2 DB (`entities` + `rules_fts`), with validation gates
+  (`--validate`) and a build report (`--report`).
+- `rebuild_rags.py` — runs the v2 builder into
+  `data/pathfinder_rag_v2.db.new`, re-checks (`integrity_check`, entity
+  count, `schema_version` 2), backs the live DB up to `.bak`, and swaps.
+  `--spoke` also builds the spoke profile and re-gzips the device asset.
+- `build_rag.py` / `build_2e_rag.py` — SUPERSEDED Oct 2026 v1 builders
+  (legacy `data/pathfinder_rag.db`, table `rules`); kept on disk for
+  fallback only, no longer run by `rebuild_rags.py`.
+- `db_normalize.py` — shared cleanup used by the v1 builders (canonical
+  categories, book-like category repair, HTML strip, longest-wins dedupe
+  preferring known sources).
 - `importers/pf2ools_importer.py` — Pf2ools MIT JSON (`external/pf2ools-data`,
   backgrounds/conditions/skills with real sources; inserts + upgrades Unknown).
 - `importers/psrd_importer.py` — official 1e PRD JSON (`external/psrd1e`,
@@ -80,11 +88,8 @@ Pipeline (`hub/scripts/`, all Genesis-headed):
   rate-limited AoN/d20pfsrd fetchers (run targeted, not full-site).
 - `sources.yaml` — source registry (priority, license, URLs).
 
-After rebuilding the DB, re-bundle the phone asset as a **raw `.db`** and bump
+After rebuilding the DB, re-bundle the phone asset with
+`rebuild_rags.py --spoke` (gzips the spoke-profile v2 DB to
+`spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin`) and bump
 `DatabaseAssetManager.BUNDLE_VERSION` in
-`spoke_kt/app/src/main/java/com/pathfindergod/spoke/data/local/DatabaseAssetManager.kt`:
-
-```bash
-# raw copy — never gzip (AGP decompresses .gz assets at build time):
-cp data/pathfinder_rag.db spoke_kt/app/src/main/assets/rules/pathfinder_rag.db
-```
+`spoke_kt/app/src/main/java/com/pathfindergod/spoke/data/local/DatabaseAssetManager.kt`.
