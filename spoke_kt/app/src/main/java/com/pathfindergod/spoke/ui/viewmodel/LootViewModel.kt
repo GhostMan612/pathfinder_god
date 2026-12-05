@@ -11,6 +11,7 @@ import com.pathfindergod.spoke.R
 import com.pathfindergod.spoke.data.network.GenerateRequest
 import com.pathfindergod.spoke.data.network.HubApi
 import com.pathfindergod.spoke.ui.strings.UiText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,6 +64,8 @@ class LootViewModel(
                         hoard.toList(),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _state.value = LootState.Error(
                     UiText.Resource(R.string.loot_conjure_failed),

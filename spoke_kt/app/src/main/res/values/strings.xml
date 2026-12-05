@@ -468,6 +468,7 @@
     <string name="a11y_gm_choice">Take choice %1$s</string>
     <string name="a11y_gm_ready">GM reply ready: %1$s</string>
     <string name="gm_processor_title">The GM needs a decision</string>
+    <string name="gm_processor_cancel">CANCEL</string>
     <string name="gm_processor_submit">SUBMIT CHOICE</string>
     <string name="a11y_gm_processor_option">Choose %1$s</string>
     <string name="a11y_gm_processor_submit">Submit the selected GM choice</string>
