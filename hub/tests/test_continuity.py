@@ -5,7 +5,9 @@
 
 """Tests for ContinuityAgent session summarization."""
 
+import asyncio
 import json
+import time
 
 import pytest
 
@@ -40,6 +42,12 @@ EVENTS = [
 ]
 
 
+class _HangingLlm:
+    async def generate(self, *args, **kwargs):
+        await asyncio.sleep(3600)
+        return ""
+
+
 class TestSummarizeSession:
     @pytest.mark.asyncio
     async def test_summary_generation_with_mocked_llm(self):
@@ -48,6 +56,17 @@ class TestSummarizeSession:
         assert journal.summary == CANNED_SUMMARY
         assert journal.event_count == 3
         assert journal.campaign_name == "Abomination Vaults"
+
+    @pytest.mark.asyncio
+    async def test_hanging_llm_times_out_and_reports_unavailable(self):
+        agent = ContinuityAgent(_HangingLlm())
+        agent._settings = agent._settings.model_copy(
+            update={"llm_continuity_budget_s": 0.5}
+        )
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="local LLM unavailable"):
+            await agent.summarize_session(EVENTS, "Abomination Vaults")
+        assert time.monotonic() - started < 2.5
 
     @pytest.mark.asyncio
     async def test_prompt_contains_chronicler_brief_and_events(self):
@@ -121,3 +140,16 @@ class TestProcessSession:
         assert session is not None
         assert session.summary == "The party met Mira at the rusted lantern."
         assert session.facts[0]["fact"] == "Mira joined the party"
+
+    @pytest.mark.asyncio
+    async def test_hanging_llm_times_out_without_persisting_session(self, tmp_path):
+        repo = CampaignRepository(str(tmp_path / "campaign.db"))
+        keeper = ContinuityKeeper(repo, _StubOrchestrator(_HangingLlm()))
+        keeper._settings = keeper._settings.model_copy(
+            update={"llm_continuity_budget_s": 0.5}
+        )
+        started = time.monotonic()
+        with pytest.raises(asyncio.TimeoutError):
+            await keeper.process_session(1, 1, "The party met Mira.")
+        assert time.monotonic() - started < 2.5
+        assert repo.get_latest_session(1) is None

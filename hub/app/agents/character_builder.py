@@ -112,6 +112,7 @@ class CharacterBuilderAgent:
             temperature=0.3,
             num_predict=1200,
             validate=_validate,
+            attempt_timeout_s=self._settings.llm_builder_attempt_timeout_s,
         )
         if outcome.data is None or "model" not in validated:
             logger.info("CharacterBuilder validation failed: %s", outcome.errors)
