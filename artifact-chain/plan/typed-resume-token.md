@@ -1,11 +1,15 @@
 # Plan: typed-resume-token
 
-Status: DRAFT — plan stage, amended after r1/r2 reviews on 2026-11-28. Spec is
-APPROVED (D-0005); intent ACCEPTED (D-0004).
-Spec: `artifact-chain/spec/typed-resume-token.md`. Intent: `artifact-chain/intent/typed-resume-token.md`.
-No implementation is authorized by this plan alone. A council review pass
-(`artifact-chain/review/REVIEW.md`) must land before build tasks start, and no
-commit or push happens without Glenn's explicit approval.
+Status: IMPLEMENTED on `main` — plan stage closed 4 Dec 2026 (status
+correction; the work itself landed 28 Nov 2026 as direct-to-main commit
+`645e3fe`, not through a PR). Spec is APPROVED (D-0005); intent
+ACCEPTED (D-0004). Spec: `artifact-chain/spec/typed-resume-token.md`.
+Intent: `artifact-chain/intent/typed-resume-token.md`. The
+"no implementation is authorized by this plan alone" gate below is
+superseded by the landed implementation. The task text below (G0,
+T1–T8) is the record of what was built, not open work. See
+`evals/metrics/baseline.md` for why the direct-to-main landing means
+this work carries no RSI metrics file.
 
 Source evidence (paths checked in the repo on 2026-11-28):
 `hub/app/api/ask.py` (`StreamEvent`, `SoloTurnStreamRequest`, `/stream` handler
