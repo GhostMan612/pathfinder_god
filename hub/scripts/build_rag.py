@@ -4,6 +4,13 @@
 # ============================================================
 """Build the 1e side of the unified Pathfinder RAG database.
 
+SUPERSEDED (4 Dec 2026, audit D-M3): the v1 builders are no longer run by
+``rebuild_rags.py`` — the documented rebuild path now drives
+``build_rag_v2.py``, which produces the v2 asset the app consumes
+(``data/pathfinder_rag_v2.db``). This file is retained for legacy fallback
+only (rebuilding ``data/pathfinder_rag.db``, which the hub reads solely
+when no v2 file exists). Do not re-wire it without a design decision.
+
 Creates data/pathfinder_rag.db.new (fresh), normalizes + dedupes legacy 1E
 rows, and inserts them. build_2e_rag.py appends the 2E side afterwards;
 rebuild_rags.py validates and swaps the file into place.

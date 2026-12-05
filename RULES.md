@@ -181,7 +181,7 @@ Big dreams go into blueprint sections with phased plans first. Ship vertical sli
 - **Contract** (`shared/openapi.yaml`) — Single source of truth for API. Both sides generate from this.
 
 ### 5.2 Data & Build Boundaries
-- **500MB+ rules DBs** live in `data/` on laptop ONLY. Git-ignored. Never committed — except the raw device extract at `spoke_kt/app/src/main/assets/rules/pathfinder_rag.db` (Git LFS), which ships inside the APK by design.
+- **500MB+ rules DBs** live in `data/` on laptop ONLY. Git-ignored. Never committed — except the gzipped device asset at `spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin` (Git LFS), which ships inside the APK by design.
 - **Native lane verification is `./gradlew assembleDebug`** in `spoke_kt/` (Temurin 17 via `$env:JAVA_HOME`, always `--no-daemon` — daemons get reaped in this shell). It is required before any native commit. Lane JDK is Temurin 17 at `C:\android\Android Studio\jbr\jdks\eclipse_adoptium-17-amd64-windows.2` (17.0.21+9), pinned in `app/build.gradle.kts` (`kotlin.jvmToolchain(17)`) and auto-resolved by foojay on any machine. The previous `%TEMP%\opencode\jdk17` location was purged by Windows; do not hardcode it — `.opencode/tools/pg-build.ts` probes `JAVA_HOME`, Studio's `jdks/`, and `~/.jdks`. The machine-generated `gradle/gradle-daemon-jvm.properties` is gitignored and untracked — never commit it.
 - **No release artifacts.** Never commit APKs/AABs. The human runs Install/Run in Android Studio; agents stop at a green debug compile.
 - **Verification hand-off:** After scaffolding code, state what the human should expect when they press Run in Android Studio (e.g., "assembleDebug green; first launch extracts the 20MB rulebook"). If a build breaks on their side, debug from their pasted error output, never by rebuilding release locally.
@@ -189,7 +189,7 @@ Big dreams go into blueprint sections with phased plans first. Ship vertical sli
 ### 5.3 Python Hub Conventions
 - FastAPI + `uvicorn` for serving.
 - Local-only 2-tier LLM fallback, in order: local Ollama → raw FTS5 excerpts (always works, no LLM). No cloud tiers — no API keys leave the laptop.
-- SQLite for campaign state; SQLite FTS5 (`data/pathfinder_rag.db`) for rules RAG. No vector store — do not add Chroma/Qdrant without a blueprint gate.
+- SQLite for campaign state; SQLite FTS5 (`data/pathfinder_rag_v2.db`, v2 schema; legacy v1 `data/pathfinder_rag.db` is fallback-only) for rules RAG. No vector store — do not add Chroma/Qdrant without a blueprint gate.
 - All hub code under `hub/` — keep it separate from the spokes.
 - New endpoints must not be shadowed by earlier-registered routes (FastAPI matches in order — see the `/generate/loot` vs `/{kind}` outage).
 

@@ -16,8 +16,8 @@ data/tls/
 *.log
 # ...but DO keep the schema doc and any tiny test fixtures we ship on purpose
 !hub/tests/fixtures/*.db
-# ...and the device rulebook extract (Git LFS, ships inside the APK)
-!spoke_kt/app/src/main/assets/rules/pathfinder_rag.db
+# ...and the device rulebook asset (Git LFS, ships inside the APK)
+!spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin
 
 # Secrets / local config
 .env
