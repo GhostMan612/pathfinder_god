@@ -164,7 +164,7 @@ class TestLootRoute:
             str(tmp_path / "campaign.db")
         )
         try:
-            client = TestClient(app, raise_server_exceptions=False)
+            client = TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
             r = client.post("/generate/loot", json={"prompt": "gothic dagger"})
         finally:
             app.dependency_overrides.clear()

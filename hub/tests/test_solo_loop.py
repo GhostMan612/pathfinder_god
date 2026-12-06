@@ -786,7 +786,7 @@ def _hermetic_hub(tmp_path: Path, monkeypatch, rules_db_dir: Path):
 def authenticated_client(rules_db_dir: Path) -> TestClient:
     from app import main
 
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="http://127.0.0.1:8000")
     client.headers["X-API-Key"] = TEST_API_KEY
     return client
 
@@ -841,7 +841,7 @@ def test_api_turn_on_missing_campaign_is_404(authenticated_client) -> None:
 def test_api_solo_endpoints_require_auth(rules_db_dir: Path) -> None:
     from app import main
 
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="http://127.0.0.1:8000")
     r = client.post("/campaign/create", json={"name": "SAMPLE CAMPAIGN"})
     assert r.status_code in (401, 403)
 

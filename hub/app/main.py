@@ -29,6 +29,7 @@ from app.api.monitoring import MetricsMiddleware
 from app.api.security import (
     API_KEY_HEADER_NAME,
     AUTHORIZATION_HEADER,
+    OriginHostValidationMiddleware,
     RateLimitMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
@@ -70,6 +71,10 @@ def create_app() -> FastAPI:
     )
 
     # Security & observability middleware (order matters - first added = outermost)
+    # DNS-rebinding gate (MB1-M1, audit #22): outermost, so a foreign origin
+    # is rejected before rate limiting, logging, or any tool/LLM work runs.
+    # Pure ASGI so the same gate covers the websocket scope.
+    app.add_middleware(OriginHostValidationMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestLoggingMiddleware)
     app.add_middleware(RateLimitMiddleware, requests_per_minute=100)

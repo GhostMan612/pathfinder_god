@@ -113,7 +113,7 @@ def ws_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     repo = CampaignRepository(str(tmp_path / "campaign.db"))
     main.app.dependency_overrides[get_repo] = lambda: repo
     try:
-        client = TestClient(main.app)
+        client = TestClient(main.app, base_url="http://127.0.0.1:8000")
         client.headers["X-API-Key"] = TEST_API_KEY
         yield client
     finally:
@@ -143,7 +143,7 @@ def test_ws_turn_produces_identical_state_to_rest(ws_client: TestClient) -> None
     rest_data = rest_turn_res.json()
 
     events = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "type": "turn",
@@ -204,7 +204,7 @@ def test_ws_combat_turn_streams_dice_and_hp(ws_client: TestClient) -> None:
     assert start_res.json()["phase"] == "combat"
 
     events = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "campaign_id": cid,
@@ -238,7 +238,7 @@ def test_ws_combat_turn_streams_dice_and_hp(ws_client: TestClient) -> None:
 
 def test_ws_turn_missing_campaign_returns_error(ws_client: TestClient) -> None:
     events = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "type": "turn",
@@ -266,7 +266,7 @@ def _create_ws_campaign(ws_client: TestClient, name: str) -> int:
 def test_ws_opted_in_turn_pauses_then_resumes_deterministically(ws_client: TestClient) -> None:
     cid = _create_ws_campaign(ws_client, "SAMPLE PAUSE CAMPAIGN")
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "type": "turn",
@@ -305,7 +305,7 @@ def test_ws_opted_in_turn_pauses_then_resumes_deterministically(ws_client: TestC
 def test_ws_turn_emits_narrating_status_before_end(ws_client: TestClient) -> None:
     cid = _create_ws_campaign(ws_client, "SAMPLE STATUS CAMPAIGN")
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json({"campaign_id": cid, "action": "I look around", "seed": 7})
         while True:
             msg = ws.receive_json()
@@ -323,7 +323,7 @@ def test_ws_turn_emits_narrating_status_before_end(ws_client: TestClient) -> Non
 def test_ws_turn_without_opt_in_never_pauses(ws_client: TestClient) -> None:
     cid = _create_ws_campaign(ws_client, "SAMPLE NO OPT IN CAMPAIGN")
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "type": "turn",
@@ -347,7 +347,7 @@ def test_ws_turn_without_opt_in_never_pauses(ws_client: TestClient) -> None:
 def test_ws_invalid_resume_payload_leaves_turn_unrecorded(ws_client: TestClient) -> None:
     cid = _create_ws_campaign(ws_client, "SAMPLE BAD RESUME CAMPAIGN")
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "campaign_id": cid,
@@ -382,7 +382,7 @@ def test_ws_resume_token_from_another_campaign_is_rejected(ws_client: TestClient
     first = _create_ws_campaign(ws_client, "SAMPLE TOKEN SOURCE CAMPAIGN")
     second = _create_ws_campaign(ws_client, "SAMPLE TOKEN TARGET CAMPAIGN")
     token: str | None = None
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "campaign_id": first,
@@ -407,7 +407,7 @@ def test_ws_resume_token_from_another_campaign_is_rejected(ws_client: TestClient
     assert token is not None
 
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "campaign_id": second,
@@ -442,7 +442,7 @@ def test_ws_resume_timeout_emits_error_then_fallback_end(
     monkeypatch.setattr(ask_module, "RESUME_WAIT_SECONDS", 0.02)
     cid = _create_ws_campaign(ws_client, "SAMPLE TIMEOUT CAMPAIGN")
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json(
             {
                 "campaign_id": cid,
@@ -489,7 +489,7 @@ def test_ws_stalled_llm_ends_with_fallback_and_matches_rest(
     monkeypatch.setattr(ask_module, "build_solo_loop", build_with_short_budget)
 
     events: list[dict] = []
-    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY}) as ws:
+    with ws_client.websocket_connect("/stream", headers={"X-API-Key": TEST_API_KEY, "Host": "127.0.0.1:8000"}) as ws:
         ws.send_json({"campaign_id": ws_cid, "action": "I look around", "seed": 42})
         while True:
             msg = ws.receive_json()
@@ -529,9 +529,9 @@ def test_ws_turn_auth_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     main.app.dependency_overrides[get_repo] = lambda: repo
     main.app.dependency_overrides[get_settings] = lambda: auth_settings
     try:
-        client = TestClient(main.app)
+        client = TestClient(main.app, base_url="http://127.0.0.1:8000")
 
-        with client.websocket_connect("/stream") as ws:
+        with client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}) as ws:
             ws.send_json(
                 {
                     "type": "turn",

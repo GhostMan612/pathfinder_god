@@ -185,7 +185,7 @@ def _create_test_client(rules_db_dir: Path) -> TestClient:
     # later create_app() fail with "'CampaignStore' object has no attribute
     # 'router'". Nothing reads main.campaign; the store is test-local.
 
-    return TestClient(main.app)
+    return TestClient(main.app, base_url="http://127.0.0.1:8000")
 
 
 @pytest.fixture
