@@ -20,6 +20,21 @@ CI first-pass, gate dwell.
 | —  | —      | —             | —                | —             | —            |
 | —  | —      | —             | —                | —             | —            |
 
+## Why the table is still empty (4 Dec 2026)
+
+Honest state: still **0 of 3**. No per-PR metrics files exist, because
+no PR has run through the loop since RSI was approved: the reviewed
+work after approval landed direct-to-main, not through PRs — commits
+`645e3fe` (typed pause/resume), `b5cdad8` (bounded solo-turn LLM),
+`857fe67` (dice pit), `ca71121` (hub-db decomposition), `f9d2a2c`
+(spoke pit), all 28–29 Nov 2026. Only PRs #52–#55 merged in that
+window, all before the reviewed implementations. There is nothing to
+measure yet, and no metrics are backfilled for the direct-to-main
+commits: retrofitting numbers would be guessing, not measuring.
+
+The baseline batch restarts at the next 3 PRs. The table above stays
+empty until then.
+
 ## Excluded (not baseline data)
 
 - PR #40 (Phase 2 character sheet sync) — merged 17 Nov 2026, before RSI started.
