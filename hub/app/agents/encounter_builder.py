@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -216,6 +217,7 @@ class EncounterBuilderAgent:
         threat: str,
         theme: str,
         template: str = "normal",
+        rng: random.Random | None = None,
     ) -> BuildResult:
         # 1. Calculate budget
         target_xp = self.calculate_budget(party_level, party_size, threat)
@@ -319,7 +321,7 @@ class EncounterBuilderAgent:
 
         # 4. Hydrate selected monsters with full content
         monsters, total_xp = self._hydrate(
-            selection, candidates, party_level, level_bump, template
+            selection, candidates, party_level, level_bump, template, rng
         )
         # Keep the old invariant: a fallback or duplicate-name resolution must
         # never return an encounter that silently misses the XP budget.
@@ -392,6 +394,7 @@ class EncounterBuilderAgent:
         party_level: int,
         level_bump: int,
         template: str,
+        rng: random.Random | None = None,
     ) -> tuple[list[EncounterMonster], int]:
         monsters: list[EncounterMonster] = []
         total_xp = 0
@@ -403,7 +406,7 @@ class EncounterBuilderAgent:
             if not match:  # pragma: no cover - validated before hydration
                 raise ValueError(f"LLM selected unknown monster: {name}")
             xp = self.creature_xp(party_level, match["level"] + level_bump)
-            base_hp = self.roll_hp(match["content"]) or 0
+            base_hp = self.roll_hp(match["content"], rng) or 0
             hp = base_hp
             if template_key != "normal" and base_hp > 0:
                 hp = max(
