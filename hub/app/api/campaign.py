@@ -11,7 +11,7 @@ import logging
 import os
 import tempfile
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -38,6 +38,8 @@ from app.api.security import (
 from app.config import get_settings
 from app.db.portability import (
     PortabilityError,
+    _remap_id_list,
+    _remap_json_text,
     export_campaign_db,
     export_character_db,
     import_campaign_db,
@@ -88,6 +90,16 @@ class CampaignExport(BaseModel):
     party_members: list[dict]
     notes: list[dict]
     decisions: list[dict]
+    # Solo-play state (OD-A): the JSON export used to drop these six
+    # tables, so a JSON restore lost the encounter, its events and edges,
+    # the combatants, the turn history, and the solo loop state. They are
+    # exported verbatim (source ids intact) and remapped on import.
+    encounters: list[dict]
+    campaign_events: list[dict]
+    location_edges: list[dict]
+    combatants: list[dict]
+    campaign_turns: list[dict]
+    solo_state: list[dict]
     exported_at: str
     version: str
 
@@ -107,6 +119,15 @@ class CampaignImport(BaseModel):
     sessions: list[dict] | None = Field(default=None, max_length=500)
     notes: list[dict] | None = Field(default=None, max_length=500)
     decisions: list[dict] | None = Field(default=None, max_length=500)
+    # Solo-play state (OD-A). None = absent from the payload (old exports);
+    # present-but-empty = the source had no rows. Same 500-row cap as the
+    # other tables; campaigns past it should use the .db export instead.
+    encounters: list[dict] | None = Field(default=None, max_length=500)
+    campaign_events: list[dict] | None = Field(default=None, max_length=500)
+    location_edges: list[dict] | None = Field(default=None, max_length=500)
+    combatants: list[dict] | None = Field(default=None, max_length=500)
+    campaign_turns: list[dict] | None = Field(default=None, max_length=500)
+    solo_state: list[dict] | None = Field(default=None, max_length=500)
     replace_existing: bool = True
 
 
@@ -267,6 +288,15 @@ async def export_campaign(
         party_members = [dict(r) for r in conn.execute("SELECT * FROM party_members WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         notes = [dict(r) for r in conn.execute("SELECT * FROM session_notes WHERE campaign_id = ? ORDER BY created_at DESC", (campaign_id,)).fetchall()]
         decisions = [dict(r) for r in conn.execute("SELECT * FROM player_decisions WHERE campaign_id = ? ORDER BY created_at DESC", (campaign_id,)).fetchall()]
+        # Solo-play state (OD-A): the JSON export used to drop these six
+        # tables, so a JSON restore lost the encounter, its events and
+        # edges, the combatants, the turn history, and the solo loop state.
+        encounters = [dict(r) for r in conn.execute("SELECT * FROM encounters WHERE campaign_id = ? ORDER BY id", (campaign_id,)).fetchall()]
+        campaign_events = [dict(r) for r in conn.execute("SELECT * FROM campaign_events WHERE campaign_id = ? ORDER BY tick, id", (campaign_id,)).fetchall()]
+        location_edges = [dict(r) for r in conn.execute("SELECT * FROM location_edges WHERE campaign_id = ? ORDER BY id", (campaign_id,)).fetchall()]
+        combatants = [dict(r) for r in conn.execute("SELECT * FROM combatants WHERE campaign_id = ? ORDER BY id", (campaign_id,)).fetchall()]
+        campaign_turns = [dict(r) for r in conn.execute("SELECT * FROM campaign_turns WHERE campaign_id = ? ORDER BY turn_num, id", (campaign_id,)).fetchall()]
+        solo_state = [dict(r) for r in conn.execute("SELECT * FROM solo_state WHERE campaign_id = ?", (campaign_id,)).fetchall()]
     
     export = CampaignExport(
         campaign=dict(campaign.__dict__) if campaign else {},
@@ -279,6 +309,12 @@ async def export_campaign(
         party_members=party_members,
         notes=notes,
         decisions=decisions,
+        encounters=encounters,
+        campaign_events=campaign_events,
+        location_edges=location_edges,
+        combatants=combatants,
+        campaign_turns=campaign_turns,
+        solo_state=solo_state,
         exported_at=datetime.now(UTC).isoformat(),
         version="1.0",
     )
@@ -453,6 +489,230 @@ async def import_campaign(
     # `party` (get_party() and SELECT * FROM party_members are the same rows).
     # With replace_existing the second DELETE wiped what the first block had
     # just inserted, so a payload where the two differed lost the party silently.
+
+    # Solo-play tables (OD-A): encounters, campaign_events, location_edges,
+    # combatants, campaign_turns, solo_state. The JSON export used to drop
+    # them, so a JSON restore lost the encounter, its events and edges, the
+    # combatants, the turn history, and the solo loop state. Rows carry
+    # source ids, so every cross-reference is remapped to fresh target ids
+    # with the same helpers the .db import uses (portability._remap_*).
+    # Combatants and encounters are inserted fresh and mapped by returned
+    # id; the entity maps are built below by matching exported rows
+    # (source id + name) against the target rows (name + new id).
+    # In merge mode the unique-constrained tables use INSERT OR IGNORE and
+    if (
+        import_data.encounters is not None
+        or import_data.campaign_events is not None
+        or import_data.location_edges is not None
+        or import_data.combatants is not None
+        or import_data.campaign_turns is not None
+        or import_data.solo_state is not None
+    ):
+        with repo._conn() as conn:
+            if import_data.replace_existing:
+                # Events first: they reference encounters (SET NULL) and
+                # locations; edges cascade off locations.
+                conn.execute("DELETE FROM campaign_events WHERE campaign_id = ?", (campaign_id,))
+                conn.execute("DELETE FROM location_edges WHERE campaign_id = ?", (campaign_id,))
+                conn.execute("DELETE FROM encounters WHERE campaign_id = ?", (campaign_id,))
+                conn.execute("DELETE FROM combatants WHERE campaign_id = ?", (campaign_id,))
+                conn.execute("DELETE FROM campaign_turns WHERE campaign_id = ?", (campaign_id,))
+                conn.execute("DELETE FROM solo_state WHERE campaign_id = ?", (campaign_id,))
+
+            def _choice(value: Any, allowed: tuple[str, ...], default: str, *, field: str) -> str:
+                if value is None or value == "":
+                    return default
+                if value not in allowed:
+                    raise HTTPException(status_code=400, detail=f"Invalid {field}: {value!r}")
+                return str(value)
+
+            def _json_text(value: Any, default: str) -> str:
+                if value is None:
+                    return default
+                if isinstance(value, str):
+                    return value
+                return json.dumps(value)
+
+            # Entities above were upserted by NAME (UNIQUE(campaign_id,
+            # name)), so the old→new id map for each entity table is built
+            # by matching the exported rows (source id + name) against the
+            # target rows (name + new id). _remap_json_text expects
+            # old-id keys, the same shape the .db import builds.
+            def _old_to_new(
+                rows: list[dict] | None, by_name: dict[str, int], *, field: str
+            ) -> dict[int, int]:
+                mapped: dict[int, int] = {}
+                for row in rows or []:
+                    old_id = row.get("id")
+                    new_id = by_name.get(row.get("name"))
+                    if old_id is not None and new_id is not None:
+                        mapped[_safe_int(old_id, 0, field=field)] = new_id
+                return mapped
+
+            location_names = {
+                row["name"]: row["id"]
+                for row in conn.execute(
+                    "SELECT id, name FROM locations WHERE campaign_id = ?",
+                    (campaign_id,),
+                ).fetchall()
+            }
+            npc_names = {
+                row["name"]: row["id"]
+                for row in conn.execute(
+                    "SELECT id, name FROM npcs WHERE campaign_id = ?",
+                    (campaign_id,),
+                ).fetchall()
+            }
+            item_names = {
+                row["name"]: row["id"]
+                for row in conn.execute(
+                    "SELECT id, name FROM items WHERE campaign_id = ?",
+                    (campaign_id,),
+                ).fetchall()
+            }
+            maps: dict[str, dict[int, int]] = {
+                "locations": _old_to_new(import_data.locations, location_names, field="locations.id"),
+                "npcs": _old_to_new(import_data.npcs, npc_names, field="npcs.id"),
+                "items": _old_to_new(import_data.items, item_names, field="items.id"),
+                "combatants": {},
+                "encounters": {},
+            }
+
+            def _mapped(table: str, value: Any, *, field: str) -> int | None:
+                if value is None:
+                    return None
+                return maps[table].get(_safe_int(value, 0, field=field))
+
+            # Combatants first: encounters/events reference them inside
+            # state_json/data_json.
+            for combatant in import_data.combatants or []:
+                cur = conn.execute(
+                    """INSERT INTO combatants
+                        (campaign_id, name, kind, hp, max_hp, temp_hp, ac,
+                         initiative, conditions_json, is_active, turn_order)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        campaign_id,
+                        str(combatant.get("name") or "Unknown"),
+                        _choice(combatant.get("kind"), ("hero", "npc", "monster"), "monster", field="combatants.kind"),
+                        _safe_int(combatant.get("hp"), 1, field="combatants.hp"),
+                        _safe_int(combatant.get("max_hp"), 1, field="combatants.max_hp"),
+                        _safe_int(combatant.get("temp_hp"), 0, field="combatants.temp_hp"),
+                        _safe_int(combatant.get("ac"), 10, field="combatants.ac"),
+                        _safe_int(combatant.get("initiative"), 0, field="combatants.initiative"),
+                        json.dumps(_json_list(combatant.get("conditions", combatant.get("conditions_json")))),
+                        1 if combatant.get("is_active", 1) else 0,
+                        _safe_int(combatant.get("turn_order"), 0, field="combatants.turn_order"),
+                    ),
+                )
+                old_id = combatant.get("id")
+                if old_id is not None:
+                    maps["combatants"][_safe_int(old_id, 0, field="combatants.id")] = cur.lastrowid
+
+            for encounter in import_data.encounters or []:
+                cur = conn.execute(
+                    """INSERT OR IGNORE INTO encounters
+                        (campaign_id, location_id, kind, status, summary,
+                         state_json, seed, resolved_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        campaign_id,
+                        _mapped("locations", encounter.get("location_id"), field="encounters.location_id"),
+                        _choice(encounter.get("kind"), ("battle", "loot", "door", "trap", "npc"), "npc", field="encounters.kind"),
+                        _choice(encounter.get("status"), ("pending", "active", "resolved", "failed", "abandoned"), "pending", field="encounters.status"),
+                        str(encounter.get("summary") or ""),
+                        _remap_json_text(encounter.get("state_json"), maps),
+                        encounter.get("seed"),
+                        encounter.get("resolved_at"),
+                    ),
+                )
+                old_id = encounter.get("id")
+                if old_id is not None and cur.rowcount == 1:
+                    maps["encounters"][_safe_int(old_id, 0, field="encounters.id")] = cur.lastrowid
+
+            for edge in import_data.location_edges or []:
+                from_id = _mapped("locations", edge.get("from_location_id"), field="location_edges.from_location_id")
+                to_id = _mapped("locations", edge.get("to_location_id"), field="location_edges.to_location_id")
+                if from_id is None or to_id is None or from_id == to_id:
+                    continue
+                conn.execute(
+                    """INSERT OR IGNORE INTO location_edges
+                        (campaign_id, from_location_id, to_location_id, kind,
+                         label, travel_ticks, description, state_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        campaign_id,
+                        from_id,
+                        to_id,
+                        _choice(edge.get("kind"), ("road", "trail", "door", "stairs", "portal", "other"), "trail", field="location_edges.kind"),
+                        str(edge.get("label") or ""),
+                        max(1, _safe_int(edge.get("travel_ticks"), 1, field="location_edges.travel_ticks")),
+                        str(edge.get("description") or ""),
+                        _json_text(edge.get("state_json"), "{}"),
+                    ),
+                )
+
+            for event in import_data.campaign_events or []:
+                conn.execute(
+                    """INSERT INTO campaign_events
+                        (campaign_id, tick, kind, summary, location_id,
+                         encounter_id, data_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        campaign_id,
+                        max(0, _safe_int(event.get("tick"), 0, field="campaign_events.tick")),
+                        str(event.get("kind") or "event"),
+                        str(event.get("summary") or ""),
+                        _mapped("locations", event.get("location_id"), field="campaign_events.location_id"),
+                        _mapped("encounters", event.get("encounter_id"), field="campaign_events.encounter_id"),
+                        _remap_json_text(event.get("data_json"), maps),
+                    ),
+                )
+
+            for turn in import_data.campaign_turns or []:
+                conn.execute(
+                    """INSERT OR IGNORE INTO campaign_turns
+                        (campaign_id, turn_num, actor, action, narration,
+                         outcome_json, dice_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        campaign_id,
+                        _safe_int(turn.get("turn_num"), 1, field="campaign_turns.turn_num"),
+                        str(turn.get("actor") or "player"),
+                        str(turn.get("action") or ""),
+                        str(turn.get("narration") or ""),
+                        _json_text(turn.get("outcome", turn.get("outcome_json")), "{}"),
+                        _json_text(turn.get("dice", turn.get("dice_json")), "[]"),
+                    ),
+                )
+
+            for state in import_data.solo_state or []:
+                # One row per campaign; merge mode keeps the target's
+                # existing state instead of clobbering it.
+                if not import_data.replace_existing:
+                    exists = conn.execute(
+                        "SELECT 1 FROM solo_state WHERE campaign_id = ?",
+                        (campaign_id,),
+                    ).fetchone()
+                    if exists:
+                        continue
+                conn.execute(
+                    """INSERT INTO solo_state
+                        (campaign_id, phase, round_num, current_location_id,
+                         active_combatant_id, turn_order_json, next_turn_num,
+                         world_tick)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        campaign_id,
+                        _choice(state.get("phase"), ("exploration", "combat", "downtime"), "exploration", field="solo_state.phase"),
+                        max(1, _safe_int(state.get("round_num"), 1, field="solo_state.round_num")),
+                        _mapped("locations", state.get("current_location_id"), field="solo_state.current_location_id"),
+                        _mapped("combatants", state.get("active_combatant_id"), field="solo_state.active_combatant_id"),
+                        _remap_id_list(_json_text(state.get("turn_order", state.get("turn_order_json")), "[]"), maps["combatants"]),
+                        max(1, _safe_int(state.get("next_turn_num"), 1, field="solo_state.next_turn_num")),
+                        max(0, _safe_int(state.get("world_tick"), 0, field="solo_state.world_tick")),
+                    ),
+                )
 
     if import_data.sessions:
         if import_data.replace_existing:
