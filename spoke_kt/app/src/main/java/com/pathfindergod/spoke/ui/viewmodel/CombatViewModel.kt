@@ -13,6 +13,7 @@ import com.pathfindergod.spoke.data.network.EncounterMonster
 import com.pathfindergod.spoke.data.repository.EncounterRepository
 import com.pathfindergod.spoke.ui.dice.DiceEngine
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -206,6 +207,8 @@ class CombatViewModel(
         viewModelScope.launch {
             val target = try {
                 encounters.getEncounters().firstOrNull { it.id == id }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             } ?: return@launch

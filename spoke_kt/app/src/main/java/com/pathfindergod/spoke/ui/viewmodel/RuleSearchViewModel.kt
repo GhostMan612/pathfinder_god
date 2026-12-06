@@ -141,6 +141,8 @@ class RuleSearchViewModel(
                     syncStatus = "Homebrew saved offline",
                 )
                 refresh()
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("RuleSearch", "homebrew save failed", e)
                 _state.value = _state.value.copy(syncStatus = "Homebrew save failed")
@@ -160,6 +162,8 @@ class RuleSearchViewModel(
                 )
                 closeEntityDetail()
                 refresh()
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("RuleSearch", "homebrew delete failed", e)
             }
@@ -189,6 +193,8 @@ class RuleSearchViewModel(
                 )
                 refresh()
                 _detailState.value.selectedEntity?.id?.let { openEntityDetail(it) }
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("RuleSearch", "override removal failed", e)
             }
@@ -232,6 +238,8 @@ class RuleSearchViewModel(
                 )
                 refresh()
                 openEntityDetail(entityId)
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("RuleSearch", "override save failed", e)
             }

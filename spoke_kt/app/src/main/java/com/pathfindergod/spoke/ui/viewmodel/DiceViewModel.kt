@@ -18,6 +18,7 @@ import com.pathfindergod.spoke.ui.dice.Die
 import com.pathfindergod.spoke.ui.dice.Impact
 import com.pathfindergod.spoke.ui.dice.RollRecord
 import com.pathfindergod.spoke.ui.strings.UiText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -148,7 +149,15 @@ class DiceViewModel(
         viewModelScope.launch {
             // The saved id was previously discarded, so state.record.id stayed 0
             // forever and any future "delete this roll" would target row 0.
-            val saved = runCatching { repository.persist(stamped) }.getOrNull()
+            // Plain runCatching would swallow coroutine cancellation here, so
+            // this is the same rethrow-then-null shape as the other sites.
+            val saved = try {
+                repository.persist(stamped)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (saved != null && _state.value.record?.rolledAt == saved.rolledAt) {
                 _state.value = _state.value.copy(record = saved)
             }
@@ -167,12 +176,25 @@ class DiceViewModel(
 
     fun clearHistory() {
         _state.value = _state.value.copy(history = emptyList())
-        viewModelScope.launch { runCatching { repository.clear() } }
+        viewModelScope.launch {
+            try {
+                repository.clear()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort clear; a failed clear was already silent.
+            }
+        }
     }
 
     private suspend fun restoreHistory() {
-        val rows = runCatching { repository.recent(MAX_ROLL_HISTORY) }
-            .getOrDefault(emptyList())
+        val rows = try {
+            repository.recent(MAX_ROLL_HISTORY)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
         if (rows.isEmpty()) return
         val fresh = _state.value.history.map { it.record }
         val unseen = rows.filter { row ->

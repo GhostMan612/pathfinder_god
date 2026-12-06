@@ -123,6 +123,7 @@ object GodTags {
     const val GM_STATUS = "pg:gm:status"
     const val GM_PROCESSOR_DIALOG = "pg:gm:processor:dialog"
     const val GM_PROCESSOR_SUBMIT = "pg:gm:processor:submit"
+    const val GM_PROCESSOR_CANCEL = "pg:gm:processor:cancel"
 
     fun gmChoice(index: Int): String = "pg:gm:choice:$index"
     fun gmProcessorOption(index: Int): String = "pg:gm:processor:option:$index"
