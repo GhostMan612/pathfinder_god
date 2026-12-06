@@ -275,7 +275,15 @@ async def export_campaign(
         action="export",
         ip=get_client_ip(request)
     )
-    
+
+    # OD-D: an export must not create the campaign it is asked for. The old
+    # get_or_create_campaign call INSERTed an empty "Campaign {id}" row for
+    # any unknown id and returned 200, so a typo silently created a campaign.
+    # Unknown ids are 404 now, like /export-db (PortabilityError -> 404) and
+    # the graph endpoints ("no campaign {id}").
+    if not repo.campaign_exists(campaign_id):
+        raise HTTPException(status_code=404, detail=f"no campaign {campaign_id}")
+
     campaign = repo.get_or_create_campaign(campaign_id)
     party = repo.get_party(campaign_id)
     npcs = repo.get_npcs(campaign_id)
@@ -794,15 +802,23 @@ async def download_backup(
     )
     
     export = await export_campaign(campaign_id, repo, user, request)
-    
-    import json
 
-    from fastapi.responses import Response
-    
     filename = f"pathfinder_campaign_{campaign_id}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.json"
-    
+
+    # OD-D: a corrupt row (e.g. a BLOB where TEXT belongs) used to raise
+    # TypeError out of json.dumps and surface as a 500 with a traceback.
+    # The 404 above already covers the missing campaign; a payload that
+    # cannot be serialized at all is a 503 with a clean detail.
+    try:
+        content = json.dumps(export.model_dump(), indent=2, ensure_ascii=False)
+    except (TypeError, ValueError):
+        logger.exception("campaign backup serialization failed")
+        raise HTTPException(
+            status_code=503, detail="Campaign export could not be serialized."
+        ) from None
+
     return Response(
-        content=json.dumps(export.model_dump(), indent=2, ensure_ascii=False),
+        content=content,
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
