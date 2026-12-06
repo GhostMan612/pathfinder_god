@@ -1033,7 +1033,7 @@ async def test_encounter_built_monsters_use_level_based_ac(
         def __init__(self, llm, retriever) -> None:
             pass
 
-        async def build(self, *, party_level, party_size, threat, theme):
+        async def build(self, *, party_level, party_size, threat, theme, rng=None):
             return BuildResult(
                 target_xp=70,
                 total_xp=70,
