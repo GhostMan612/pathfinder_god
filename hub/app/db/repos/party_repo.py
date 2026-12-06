@@ -86,20 +86,50 @@ class PartyRepo(BaseRepository):
             )
             return cur.fetchone()[0]
 
+    # Allow-listed columns only. `SELECT *` used to drag the internal sync
+    # tokens (idempotency_key / idempotency_hash) into every row, and GET
+    # /party returned those dicts verbatim — any future column would have
+    # auto-leaked onto the wire the same way. No caller reads the sync
+    # tokens from these rows (sync paths use their own queries), so they
+    # are not selected here at all.
+    _PARTY_COLUMNS = (
+        "id, campaign_id, uuid, name, player_name, class, level, ancestry,"
+        " background, stats_json, revision, created_at, updated_at"
+    )
+
     def get_party(self, campaign_id: int) -> list[dict]:
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM party_members WHERE campaign_id = ? ORDER BY name",
+                f"SELECT {self._PARTY_COLUMNS} FROM party_members"
+                " WHERE campaign_id = ? ORDER BY name",
                 (campaign_id,),
             ).fetchall()
             return [dict(r) for r in rows]
 
     @staticmethod
     def _serialize_conflict_row(row: sqlite3.Row) -> dict:
-        server_char = dict(row)
-        if server_char.get("stats_json"):
+        # Allow-listed copy of the stored row for 409 `server_character`
+        # payloads. The spoke's conflict resolver reads `stats` (parsed
+        # sheet), `revision`, `updated_at` and `uuid` from this map; the
+        # internal sync tokens and the raw `stats_json` string never leave
+        # the hub.
+        server_char = {
+            "id": row["id"],
+            "campaign_id": row["campaign_id"],
+            "uuid": row["uuid"],
+            "name": row["name"],
+            "player_name": row["player_name"],
+            "class": row["class"],
+            "level": row["level"],
+            "ancestry": row["ancestry"],
+            "background": row["background"],
+            "revision": row["revision"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+        if row["stats_json"]:
             try:
-                server_char["stats"] = json.loads(server_char["stats_json"])
+                server_char["stats"] = json.loads(row["stats_json"])
             except Exception:
                 pass
         return server_char

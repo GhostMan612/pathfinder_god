@@ -73,6 +73,24 @@ class MissedBatch(BaseModel):
     queries: list[MissedQuery] = Field(..., max_length=200)
 
 
+class MissedReportResponse(BaseModel):
+    queued: int
+
+
+class MissedEntry(BaseModel):
+    """One queued miss as stored in data/misses.jsonl (allow-listed)."""
+
+    ts: str = ""
+    query: str = ""
+    edition: str = "both"
+    source: str = ""
+
+
+class MissedListResponse(BaseModel):
+    count: int
+    misses: list[MissedEntry]
+
+
 @router.post("/fetch", response_model=RuleHit)
 async def fetch_missing_rule(
     body: FetchRequest,
@@ -106,18 +124,21 @@ async def fetch_missing_rule(
     )
 
 
-@router.post("/missed")
-async def report_missed(body: MissedBatch) -> dict:
+@router.post("/missed", response_model=MissedReportResponse)
+async def report_missed(body: MissedBatch) -> MissedReportResponse:
     """Drain a Spoke offline miss queue into data/misses.jsonl."""
     n = 0
     for item in body.queries[:200]:
         misslog.log_miss(item.q, item.edition, source="spoke-queue")
         n += 1
-    return {"queued": n}
+    return MissedReportResponse(queued=n)
 
 
-@router.get("/missed")
-async def list_missed(limit: int = Query(200, ge=1, le=1000)) -> dict:
+@router.get("/missed", response_model=MissedListResponse)
+async def list_missed(limit: int = Query(200, ge=1, le=1000)) -> MissedListResponse:
     """Queued misses, oldest first — feed for chunked backfill runs."""
     misses = misslog.read_misses(limit=limit)
-    return {"count": len(misses), "misses": misses}
+    return MissedListResponse(
+        count=len(misses),
+        misses=[MissedEntry(**m) for m in misses],
+    )

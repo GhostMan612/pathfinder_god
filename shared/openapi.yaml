@@ -337,9 +337,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
-                title: Response Report Missed Rules Missed Post
+                $ref: '#/components/schemas/MissedReportResponse'
         '422':
           description: Validation Error
           content:
@@ -368,9 +366,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
-                title: Response List Missed Rules Missed Get
+                $ref: '#/components/schemas/MissedListResponse'
         '422':
           description: Validation Error
           content:
@@ -711,7 +707,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/CampaignImportResponse'
         '422':
           description: Validation Error
           content:
@@ -782,7 +779,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/CharacterImportResponse'
         '422':
           description: Validation Error
           content:
@@ -816,8 +814,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
-                  additionalProperties: true
+                  $ref: '#/components/schemas/NPCResponse'
                 title: Response List Npcs Campaign Npcs Get
         '422':
           description: Validation Error
@@ -855,9 +852,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
-                title: Response Create Npc Campaign Npcs Post
+                $ref: '#/components/schemas/IdNameResponse'
         '422':
           description: Validation Error
           content:
@@ -891,8 +886,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
-                  additionalProperties: true
+                  $ref: '#/components/schemas/PartyMemberResponse'
                 title: Response List Party Campaign Party Get
         '422':
           description: Validation Error
@@ -930,9 +924,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
-                title: Response Add Party Member Campaign Party Post
+                $ref: '#/components/schemas/IdNameResponse'
         '422':
           description: Validation Error
           content:
@@ -965,8 +957,7 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
-                  additionalProperties: true
+                  $ref: '#/components/schemas/PartyMemberResponse'
                 title: Response List Campaign Party Campaign  Campaign Id  Party Get
         '422':
           description: Validation Error
@@ -1646,7 +1637,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/VersionResponse'
   /combat/resolve-strike:
     post:
       tags:
@@ -1847,6 +1839,252 @@ paths:
           content:
             application/json:
               schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/homebrew/entities:
+    get:
+      tags:
+      - homebrew
+      summary: List Entities
+      operationId: list_entities_api_homebrew_entities_get
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      parameters:
+      - name: system
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: System
+      - name: category
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HomebrewEntityResponse'
+                title: Response List Entities Api Homebrew Entities Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - homebrew
+      summary: Create Entity
+      operationId: create_entity_api_homebrew_entities_post
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomebrewEntityResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/homebrew/entities/{entity_id}:
+    put:
+      tags:
+      - homebrew
+      summary: Update Entity
+      operationId: update_entity_api_homebrew_entities__entity_id__put
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      parameters:
+      - name: entity_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Entity Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomebrewEntityResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - homebrew
+      summary: Delete Entity
+      operationId: delete_entity_api_homebrew_entities__entity_id__delete
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      parameters:
+      - name: entity_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Entity Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/campaigns/{campaign_id}/rule-overrides:
+    get:
+      tags:
+      - homebrew
+      summary: List Overrides
+      operationId: list_overrides_api_campaigns__campaign_id__rule_overrides_get
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CampaignRuleOverrideResponse'
+                title: Response List Overrides Api Campaigns  Campaign Id  Rule Overrides
+                  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/campaigns/{campaign_id}/rule-overrides/{target_entity_id}:
+    put:
+      tags:
+      - homebrew
+      summary: Set Override
+      operationId: set_override_api_campaigns__campaign_id__rule_overrides__target_entity_id__put
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      - name: target_entity_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Target Entity Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignRuleOverrideResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - homebrew
+      summary: Delete Override
+      operationId: delete_override_api_campaigns__campaign_id__rule_overrides__target_entity_id__delete
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
+      parameters:
+      - name: campaign_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Campaign Id
+      - name: target_entity_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Target Entity Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedResponse'
         '422':
           description: Validation Error
           content:
@@ -2718,6 +2956,27 @@ components:
           default: true
       type: object
       title: CampaignImport
+    CampaignImportResponse:
+      properties:
+        campaign_id:
+          type: integer
+          title: Campaign Id
+        name:
+          type: string
+          title: Name
+        replaced:
+          type: boolean
+          title: Replaced
+        source_campaign_id:
+          type: integer
+          title: Source Campaign Id
+      type: object
+      required:
+      - campaign_id
+      - name
+      - replaced
+      - source_campaign_id
+      title: CampaignImportResponse
     CampaignMoveRequest:
       properties:
         location_id:
@@ -2783,12 +3042,51 @@ components:
       - prompt
       - response
       title: CampaignNote
+    CampaignRuleOverrideResponse:
+      properties:
+        campaign_id:
+          type: string
+          title: Campaign Id
+        target_entity_id:
+          type: string
+          title: Target Entity Id
+        override_mode:
+          type: string
+          title: Override Mode
+        homebrew_entity_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Homebrew Entity Id
+        patch_json:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Patch Json
+        notes:
+          type: string
+          title: Notes
+          default: ''
+        created_at:
+          type: string
+          title: Created At
+          default: ''
+        updated_at:
+          type: string
+          title: Updated At
+          default: ''
+      type: object
+      required:
+      - campaign_id
+      - target_entity_id
+      - override_mode
+      title: CampaignRuleOverrideResponse
+      description: One campaign rule override, as the spoke's CampaignRuleOverrideDto.
     CampaignStateResponse:
       properties:
         party:
           items:
-            additionalProperties: true
-            type: object
+            $ref: '#/components/schemas/PartyMemberResponse'
           type: array
           title: Party
         notes:
@@ -2832,6 +3130,38 @@ components:
       - created_at
       - updated_at
       title: CampaignSummary
+    CharacterImportResponse:
+      properties:
+        campaign_id:
+          type: integer
+          title: Campaign Id
+        name:
+          type: string
+          title: Name
+        party_member_id:
+          type: integer
+          title: Party Member Id
+        combatant_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Combatant Id
+        npc_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Npc Id
+        source_campaign:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source Campaign
+      type: object
+      required:
+      - campaign_id
+      - name
+      - party_member_id
+      title: CharacterImportResponse
     CombatEndTurnResponse:
       properties:
         phase:
@@ -3052,6 +3382,14 @@ components:
       - edition
       - opening_narration
       title: CreateCampaignResponse
+    DeletedResponse:
+      properties:
+        deleted:
+          type: boolean
+          title: Deleted
+          default: false
+      type: object
+      title: DeletedResponse
     DetailedHealthResponse:
       properties:
         status:
@@ -3398,6 +3736,93 @@ components:
       - timestamp
       - uptime_seconds
       title: HealthResponse
+    HomebrewEntityResponse:
+      properties:
+        id:
+          type: string
+          title: Id
+        system:
+          type: string
+          title: System
+        category:
+          type: string
+          title: Category
+        slug:
+          type: string
+          title: Slug
+        name:
+          type: string
+          title: Name
+        level:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Level
+        rarity:
+          type: string
+          title: Rarity
+          default: common
+        source_book:
+          type: string
+          title: Source Book
+          default: Homebrew
+        license:
+          type: string
+          title: License
+          default: HOMEBREW
+        is_remaster:
+          type: integer
+          title: Is Remaster
+          default: 1
+        mechanics_json:
+          type: string
+          title: Mechanics Json
+          default: '{}'
+        raw_text:
+          type: string
+          title: Raw Text
+          default: ''
+        traits:
+          items:
+            type: string
+          type: array
+          title: Traits
+          default: []
+        created_at:
+          type: string
+          title: Created At
+          default: ''
+        updated_at:
+          type: string
+          title: Updated At
+          default: ''
+      type: object
+      required:
+      - id
+      - system
+      - category
+      - slug
+      - name
+      title: HomebrewEntityResponse
+      description: 'One homebrew entity, allow-listed to the shape the spoke decodes
+
+        (HomebrewEntityDto). The repo returns raw row dicts; the model is the
+
+        contract, so a future table column cannot leak onto the wire.'
+    IdNameResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        name:
+          type: string
+          title: Name
+      type: object
+      required:
+      - id
+      - name
+      title: IdNameResponse
+      description: Shared `{"id", "name"}` shape for POST /party and POST /npcs.
     LightResponse:
       properties:
         x:
@@ -3676,6 +4101,42 @@ components:
       required:
       - queries
       title: MissedBatch
+    MissedEntry:
+      properties:
+        ts:
+          type: string
+          title: Ts
+          default: ''
+        query:
+          type: string
+          title: Query
+          default: ''
+        edition:
+          type: string
+          title: Edition
+          default: both
+        source:
+          type: string
+          title: Source
+          default: ''
+      type: object
+      title: MissedEntry
+      description: One queued miss as stored in data/misses.jsonl (allow-listed).
+    MissedListResponse:
+      properties:
+        count:
+          type: integer
+          title: Count
+        misses:
+          items:
+            $ref: '#/components/schemas/MissedEntry'
+          type: array
+          title: Misses
+      type: object
+      required:
+      - count
+      - misses
+      title: MissedListResponse
     MissedQuery:
       properties:
         q:
@@ -3695,6 +4156,15 @@ components:
       required:
       - q
       title: MissedQuery
+    MissedReportResponse:
+      properties:
+        queued:
+          type: integer
+          title: Queued
+      type: object
+      required:
+      - queued
+      title: MissedReportResponse
     NPCRequest:
       properties:
         name:
@@ -3755,6 +4225,74 @@ components:
       required:
       - name
       title: NPCRequest
+    NPCResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        campaign_id:
+          type: integer
+          title: Campaign Id
+        name:
+          type: string
+          title: Name
+        alias:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Alias
+        role:
+          type: string
+          title: Role
+        level:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Level
+        ancestry:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ancestry
+        class:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Class
+        disposition:
+          type: string
+          title: Disposition
+        notes:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Notes
+        first_seen_session:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: First Seen Session
+        last_seen_session:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Last Seen Session
+      type: object
+      required:
+      - id
+      - campaign_id
+      - name
+      - role
+      - disposition
+      title: NPCResponse
+      description: 'One NPC as clients are allowed to see it.
+
+
+        `location_id` is an internal FK and is deliberately absent; the old
+
+        `dict(npc.__dict__)` dump exposed it (and emitted the dataclass field
+
+        name `class_` instead of `class`).'
     PartyMemberRequest:
       properties:
         name:
@@ -3802,6 +4340,71 @@ components:
       required:
       - name
       title: PartyMemberRequest
+    PartyMemberResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        campaign_id:
+          type: integer
+          title: Campaign Id
+        uuid:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Uuid
+        name:
+          type: string
+          title: Name
+        player_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Player Name
+        class:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Class
+        level:
+          type: integer
+          title: Level
+        ancestry:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ancestry
+        background:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Background
+        stats:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Stats
+        revision:
+          type: integer
+          title: Revision
+        created_at:
+          type: string
+          title: Created At
+        updated_at:
+          type: string
+          title: Updated At
+      type: object
+      required:
+      - id
+      - campaign_id
+      - name
+      - level
+      - revision
+      - created_at
+      - updated_at
+      title: PartyMemberResponse
+      description: One party member as the spoke (and any client) is allowed to see.
     PartySyncRequest:
       properties:
         uuid:
@@ -4180,10 +4783,10 @@ components:
           title: Target Temp Hp
           default: 0
         natural_roll:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Natural Roll
-          description: Unmodified d20 roll (1-20) if available for PF2e degree-of-success adjustment
-          nullable: true
       type: object
       required:
       - attack_roll
@@ -4446,6 +5049,35 @@ components:
       - msg
       - type
       title: ValidationError
+    VersionResponse:
+      properties:
+        version:
+          type: string
+          title: Version
+        environment:
+          type: string
+          title: Environment
+        ollama_model:
+          type: string
+          title: Ollama Model
+        python_version:
+          type: string
+          title: Python Version
+        platform:
+          type: string
+          title: Platform
+        build_date:
+          type: string
+          title: Build Date
+      type: object
+      required:
+      - version
+      - environment
+      - ollama_model
+      - python_version
+      - platform
+      - build_date
+      title: VersionResponse
     ZoneResponse:
       properties:
         name:
