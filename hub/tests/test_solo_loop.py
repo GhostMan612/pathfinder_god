@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import sqlite3
 from pathlib import Path
 
@@ -19,6 +20,11 @@ from fastapi.testclient import TestClient
 from app.agents.solo_loop import (
     SoloLoop,
     _hero_ac_from_stats,
+    _hero_attack_bonus_from_stats,
+    _hero_damage_dice_from_stats,
+    _hero_initiative_bonus_from_stats,
+    _hero_skill_modifier_from_stats,
+    _hero_stats_from_member,
     classify_action,
     hero_default_ac,
 )
@@ -287,6 +293,99 @@ def test_hero_ac_uses_valid_sheet_values_and_safe_fallbacks() -> None:
     for invalid in (None, True, "21", 0, -1, 999):
         assert _hero_ac_from_stats({"ac": invalid}, 5) == 19
     assert _hero_ac_from_stats({"derived": "{not-json"}, 1) == 15
+
+
+def test_hero_combat_stats_use_valid_sheet_values_and_safe_fallbacks() -> None:
+    # Attack bonus: the fallback scales with level (4 + level // 2).
+    assert _hero_attack_bonus_from_stats({"attack_bonus": 9}, 1) == 9
+    assert _hero_attack_bonus_from_stats({"strike_bonus": 7}, 4) == 7
+    assert _hero_attack_bonus_from_stats({"derived": {"attackBonus": 6}}, 1) == 6
+    assert _hero_attack_bonus_from_stats({"attack_bonus": -3}, 1) == -3
+    for invalid in (None, True, "9", -6, 51):
+        assert _hero_attack_bonus_from_stats({"attack_bonus": invalid}, 4) == 6
+    # Damage dice: only a notation DiceRoller can parse is used.
+    assert _hero_damage_dice_from_stats({"damage_dice": "2d6+3"}) == "2d6+3"
+    assert _hero_damage_dice_from_stats({"derived": {"damageDice": "1d12"}}) == "1d12"
+    for invalid in (None, "", "2d", "d", 8, "1d8+2; DROP TABLE"):
+        assert _hero_damage_dice_from_stats({"damage_dice": invalid}) == "1d8+2"
+    # Skill modifier.
+    assert _hero_skill_modifier_from_stats({"skill_modifier": 8}) == 8
+    assert _hero_skill_modifier_from_stats({"derived": {"skillModifier": 5}}) == 5
+    for invalid in (None, True, "8", -6, 51):
+        assert _hero_skill_modifier_from_stats({"skill_modifier": invalid}) == 3
+    # Initiative bonus.
+    assert _hero_initiative_bonus_from_stats({"initiative_bonus": 5}) == 5
+    assert _hero_initiative_bonus_from_stats({"initiative": 4}) == 4
+    for invalid in (None, True, "5", -6, 21):
+        assert _hero_initiative_bonus_from_stats({"initiative_bonus": invalid}) == 2
+    # Party rows carry stats_json; in-memory party dicts may carry stats.
+    assert _hero_stats_from_member(
+        {"stats_json": '{"attack_bonus": 9}'}
+    ) == {"attack_bonus": 9}
+    assert _hero_stats_from_member({"stats_json": "{not-json"}) is None
+    assert _hero_stats_from_member({"stats": {"attack_bonus": 9}}) == {
+        "attack_bonus": 9
+    }
+    assert _hero_stats_from_member(None) is None
+
+
+def test_skill_check_uses_sheet_modifier_and_safe_fallback(
+    tmp_path: Path,
+) -> None:
+    loop = _make_loop(tmp_path / "campaign.db")
+    expected_d20 = random.Random(7).randint(1, 20)
+    dice_rolls: list[dict] = []
+    notes: list[str] = []
+    party = [{"stats_json": json.dumps({"skill_modifier": 8})}]
+    success = loop._roll_skill_check(
+        random.Random(7), dice_rolls, notes, dc=15, party=party
+    )
+    assert success == (expected_d20 + 8 >= 15)
+    assert dice_rolls[0]["total"] == expected_d20 + 8
+    assert "+ 8 =" in notes[0]
+    # No sheet: the documented fallback modifier applies.
+    dice_rolls = []
+    notes = []
+    loop._roll_skill_check(random.Random(7), dice_rolls, notes, dc=15)
+    assert dice_rolls[0]["total"] == expected_d20 + 3
+    assert "+ 3 =" in notes[0]
+
+
+async def test_sheet_attack_bonus_damage_dice_and_initiative_reach_combat(
+    tmp_path: Path,
+) -> None:
+    async def attack_turn(db_name: str, stats: dict | None) -> tuple[list[dict], int]:
+        loop = _make_loop(tmp_path / db_name)
+        created = await loop.create_campaign(
+            "SAMPLE CAMPAIGN",
+            premise="A quiet valley.",
+            hero_prompt="a brave human fighter",
+        )
+        cid = created["campaign_id"]
+        if stats is not None:
+            loop.repo.upsert_party_member(
+                cid, "SAMPLE HERO", level=1, stats=stats
+            )
+        started = await loop.start_combat(
+            cid, monster_names=["SAMPLE GOBLIN"], seed=3
+        )
+        hero = next(c for c in started.combatants if c["name"] == "SAMPLE HERO")
+        result = await loop.take_turn(cid, "I attack the SAMPLE GOBLIN", seed=42)
+        assert result.kind == "attack"
+        return result.dice_rolls, hero["initiative"]
+
+    plain_rolls, plain_initiative = await attack_turn("plain.db", None)
+    assert plain_rolls[1]["notation"] == "1d8+2"
+    sheet_rolls, sheet_initiative = await attack_turn(
+        "sheet.db",
+        {"attack_bonus": 9, "damage_dice": "2d6+3", "initiative_bonus": 6},
+    )
+    assert sheet_rolls[1]["notation"] == "2d6+3"
+    # Same seed, same RNG consumption: the sheet attack bonus (+9 vs the
+    # level-1 fallback +4) and initiative bonus (+6 vs +2) shift the
+    # totals by exactly the difference.
+    assert sheet_rolls[0]["total"] == plain_rolls[0]["total"] + 5
+    assert sheet_initiative == plain_initiative + 4
 
 
 async def test_authenticated_party_sheet_ac_reaches_combat(
