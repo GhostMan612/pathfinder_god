@@ -68,7 +68,7 @@ def _hermetic_hub(tmp_path: Path, monkeypatch, rules_db_dir: Path):
 def client(rules_db_dir: Path):
     from app import main
 
-    return TestClient(main.app)
+    return TestClient(main.app, base_url="http://127.0.0.1:8000")
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ def authenticated_client(rules_db_dir: Path):
 
     from app import main
 
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="http://127.0.0.1:8000")
     client.headers["X-API-Key"] = "pfg_test_key_12345"
     return client
 
@@ -208,7 +208,7 @@ def test_campaign_note_roundtrip(authenticated_client):
 
 
 def test_stream_websocket(authenticated_client):
-    with authenticated_client.websocket_connect("/stream") as ws:
+    with authenticated_client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}) as ws:
         ws.send_text('{"query": "explain flanking", "edition": "2e"}')
         first = ws.receive_json()
         assert first["type"] == "start"
@@ -267,7 +267,7 @@ def test_rules_turn_is_not_re_narrated(authenticated_client, monkeypatch):
     monkeypatch.setattr(OllamaClient, "chat", spy_chat)
     monkeypatch.setattr(OllamaClient, "generate", spy_generate)
 
-    with authenticated_client.websocket_connect("/stream") as ws:
+    with authenticated_client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}) as ws:
         ws.send_text('{"query": "explain flanking", "edition": "2e"}')
         while True:
             msg = ws.receive_json()

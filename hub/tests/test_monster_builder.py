@@ -138,7 +138,7 @@ class TestMonsterEndpoints:
             return json.dumps(VALID_MONSTER)
 
         monkeypatch.setattr(OllamaClient, "generate", fake_generate)
-        return TestClient(create_app(), raise_server_exceptions=False)
+        return TestClient(create_app(), base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
 
     def test_generate_monster_endpoint(self, tmp_path: Path, monkeypatch):
         client = self._client(tmp_path, monkeypatch)

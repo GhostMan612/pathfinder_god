@@ -10,11 +10,13 @@ Includes JWT authentication, API key validation, rate limiting, and security hea
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import secrets
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlparse
 
 import jwt
 from fastapi import Depends, HTTPException, Request, Response, WebSocket
@@ -294,6 +296,181 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def allowed_local_hosts(settings: Settings | None = None) -> set[str]:
+    """Hostnames a browser or native client may address this hub by.
+
+    Fixed set: the loopback names, the emulator's host loopback, and the
+    configured bind host when it is a real dialable address (a bare
+    ``0.0.0.0``/``::`` bind is not one — no browser can navigate to it).
+    """
+    if settings is None:
+        settings = get_settings()
+    hosts = {"localhost", "127.0.0.1", "::1", "10.0.2.2"}
+    bind_host = (settings.host or "").strip().strip("[]").lower()
+    if bind_host and bind_host not in ("0.0.0.0", "::", "*"):
+        hosts.add(bind_host)
+    return hosts
+
+
+def _is_local_ip_literal(host: str) -> bool:
+    """True when `host` is a loopback or private-network IP literal.
+
+    The /play face may be opened via the laptop's LAN IP, which is never
+    the configured bind host (the default bind is 0.0.0.0), so a bare
+    exact-set check would 403 the hub's own dashboard. A private IP
+    literal cannot be a rebinding origin: the attack's Origin/Host are
+    always the attacker's DNS name, never an IP literal, and a page served
+    from a public IP is rejected because public literals are not local.
+    """
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return bool(addr.is_loopback or addr.is_private or addr.is_link_local)
+
+
+def _hostname_from_origin(origin: str) -> str | None:
+    """Hostname of an Origin header value, or None if it has none / won't parse.
+
+    Parsing uses urlparse, never ``split(":")[0]``: the book's snippet
+    breaks ``"[::1]:8000"`` into ``"["`` (audit #22 correction C5).
+    """
+    try:
+        host = urlparse(origin).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return host.rstrip(".").lower() or None
+
+
+def _hostname_from_host_header(value: str) -> str | None:
+    """Hostname of a Host header value (``example.com:8000``, ``[::1]:8000``)."""
+    try:
+        host = urlparse(f"//{value}").hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return host.rstrip(".").lower() or None
+
+
+class OriginHostValidationMiddleware:
+    """DNS-rebinding gate (MB1-M1, audit #22): reject browser requests from
+    foreign origins before any tool or LLM work runs.
+
+    Browsers always send Origin on POST and on WebSocket handshakes, so a
+    page the user visited cannot drive the hub's unauthenticated surface by
+    rebinding its own hostname to 127.0.0.1 / the LAN IP. CORS does NOT do
+    this: it governs response readability, not request execution — a simple
+    POST executes and its effects (compute burn, state writes) stand even
+    when the page cannot read the reply (see MB1-m1).
+
+    Rules, per request:
+    - No Origin header -> allowed. The native spoke sends none, Command
+      Center is requests-based, curl sends none.
+    - Origin present -> its hostname must be in the allowlist or be a
+      local IP literal, else 403. ``"null"`` and unparseable origins are
+      rejected.
+    - Host present -> same check, as the backstop for clients that send no
+      Origin. Absent Host is allowed (uvicorn always sets one in practice).
+
+    Pure ASGI (not BaseHTTPMiddleware) so the same gate covers the
+    websocket scope: a rejected handshake gets a 1008 close before the
+    endpoint's accept() ever runs.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: set[str] | None = None):
+        self.app = app
+        self.allowed_hosts = allowed_hosts if allowed_hosts is not None else allowed_local_hosts()
+
+    def _hostname_allowed(self, host: str | None) -> bool:
+        if host is None:
+            return False
+        return host in self.allowed_hosts or _is_local_ip_literal(host)
+
+    def _origin_allowed(self, origin: str | None) -> bool:
+        if origin is None or not origin.strip():
+            return True
+        return self._hostname_allowed(_hostname_from_origin(origin))
+
+    def _host_allowed(self, host_header: str | None) -> bool:
+        if host_header is None or not host_header.strip():
+            return True
+        return self._hostname_allowed(_hostname_from_host_header(host_header))
+
+    @staticmethod
+    def _headers(scope: dict) -> dict[str, str]:
+        return {
+            key.decode("latin-1").lower(): value.decode("latin-1")
+            for key, value in scope.get("headers", [])
+        }
+
+    async def _reject_http(self, send: Callable) -> None:
+        body = b'{"detail":"Origin or Host not allowed"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    [b"content-type", b"application/json"],
+                    [b"content-length", str(len(body)).encode("latin-1")],
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] == "http":
+            headers = self._headers(scope)
+            if not self._origin_allowed(headers.get("origin")) or not self._host_allowed(headers.get("host")):
+                logger.warning(
+                    "Rejected %s %s: Origin=%r Host=%r",
+                    scope.get("method"),
+                    scope.get("path"),
+                    headers.get("origin"),
+                    headers.get("host"),
+                )
+                await self._reject_http(send)
+                return
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            # Read the first message here so a rejected handshake never
+            # reaches the endpoint: the app must not accept() first.
+            first = await receive()
+            if first.get("type") == "websocket.connect":
+                headers = self._headers(scope)
+                if not self._origin_allowed(headers.get("origin")) or not self._host_allowed(headers.get("host")):
+                    logger.warning(
+                        "Rejected websocket %s: Origin=%r Host=%r",
+                        scope.get("path"),
+                        headers.get("origin"),
+                        headers.get("host"),
+                    )
+                    await send(
+                        {
+                            "type": "websocket.close",
+                            "code": 1008,
+                            "reason": "Origin or Host not allowed",
+                        }
+                    )
+                    return
+            # Replay the first message: the app must see the connect first.
+            first_sent = False
+
+            async def replay_receive() -> dict:
+                nonlocal first_sent
+                if not first_sent:
+                    first_sent = True
+                    return first
+                return await receive()
+
+            await self.app(scope, replay_receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """Structured request/response logging."""
     
@@ -502,6 +679,8 @@ __all__ = [
     "_api_rate_limiter",
     "_auth_rate_limiter",
     "get_rate_limiter",
+    "OriginHostValidationMiddleware",
+    "allowed_local_hosts",
     "SecurityHeadersMiddleware",
     "RequestLoggingMiddleware",
     "AuditLogger",
