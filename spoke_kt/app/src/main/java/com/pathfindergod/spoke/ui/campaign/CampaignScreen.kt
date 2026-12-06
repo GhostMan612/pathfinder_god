@@ -63,13 +63,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
-@Composable
-private fun rememberMockCombatEvents(): List<String> = listOf(
-    stringResource(R.string.campaign_mock_event_felled),
-    stringResource(R.string.campaign_mock_event_stabilized),
-    stringResource(R.string.campaign_mock_event_vault),
-)
-
 private class CampaignVmFactory(
     private val repository: CampaignRepository,
 ) : ViewModelProvider.Factory {
@@ -105,7 +98,6 @@ fun CampaignScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
-    val mockCombatEvents = rememberMockCombatEvents()
     val campaign = state.campaign
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(Spacing.lg)) {
@@ -173,7 +165,8 @@ fun CampaignScreen(
                 GodPrimaryButton(
                     text = stringResource(R.string.campaign_summarize),
                     onClickLabel = stringResource(R.string.a11y_campaign_summarize),
-                    onClick = { viewModel.summarizeRecentEvents(mockCombatEvents) },
+                    onClick = { viewModel.summarizeRecentEvents(notes) },
+                    enabled = notes.isNotEmpty(),
                     testTag = GodTags.CAMPAIGN_SUMMARIZE,
                 )
             }
