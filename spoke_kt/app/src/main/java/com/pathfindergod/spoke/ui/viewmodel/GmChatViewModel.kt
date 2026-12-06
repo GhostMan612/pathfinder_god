@@ -19,6 +19,7 @@ import com.pathfindergod.spoke.data.network.StreamEvent
 import com.pathfindergod.spoke.data.network.StreamResumeRequest
 import com.pathfindergod.spoke.ui.strings.UiText
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +150,8 @@ class GmChatViewModel(
                     )
                 }
                 _state.value = _state.value.copy(isBusy = false)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 removeIfEmpty(entryId)
                 _state.value = _state.value.copy(
@@ -287,6 +290,11 @@ class GmChatViewModel(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                // Cancelling mid-stream must NOT fall through to the REST
+                // takeSoloTurn() below: the turn was already submitted over
+                // the socket, so a REST retry would submit a second turn.
+                throw e
             } catch (_: Exception) {
                 completed = false
             }
@@ -314,6 +322,8 @@ class GmChatViewModel(
                     )
                     applyTurnResponse(entryId, restResult)
                     completed = true
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     removeIfEmpty(entryId)
                     val err = wsErrorText?.takeIf { it.isNotBlank() }?.let { UiText.Message(it) }
@@ -359,6 +369,8 @@ class GmChatViewModel(
                         conditions = conds,
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -380,15 +392,55 @@ class GmChatViewModel(
     fun submitProcessor(index: Int) {
         val pending = _state.value.pendingProcessor ?: return
         val option = pending.options.getOrNull(index) ?: return
-        val sink = resumeSink ?: return
-        sink.sendResume(
+        val sink = resumeSink
+        if (sink == null) {
+            // A processor can only be pending when a resume sink exists, so
+            // this is defensive — but it must never fail silently: the user
+            // picked a choice and the GM is waiting on it.
+            _state.value = _state.value.copy(
+                pendingProcessor = null,
+                error = UiText.Resource(R.string.gm_chat_failed),
+            )
+            return
+        }
+        val sent = sink.sendResume(
             StreamResumeRequest(
                 resumeToken = pending.token,
                 resumeKind = pending.kind,
                 payload = option.payload,
             )
         )
+        if (!sent) {
+            // The socket is gone; the stream ends on its own, but say so now
+            // instead of leaving the choice looking accepted.
+            _state.value = _state.value.copy(
+                pendingProcessor = null,
+                error = UiText.Resource(R.string.gm_chat_failed),
+            )
+            return
+        }
         _state.value = _state.value.copy(pendingProcessor = null)
+    }
+
+    /**
+     * Decline the GM's pending question and end the turn. Closing the sink
+     * ends the paused stream, so the takeTurn fall-through clears the busy
+     * state and reports the failure; the dialog is cleared at once so the
+     * user is never stuck behind a modal with no working button. There is
+     * no hub "decline" resume kind, so this deliberately sends nothing —
+     * the hub unblocks the turn on socket close / resume timeout.
+     */
+    fun cancelProcessor() {
+        if (_state.value.pendingProcessor == null) return
+        _state.value = _state.value.copy(pendingProcessor = null)
+        val sink = resumeSink
+        if (sink == null) {
+            _state.value = _state.value.copy(
+                error = UiText.Resource(R.string.gm_chat_failed),
+            )
+            return
+        }
+        sink.close()
     }
 
     private fun parseProcessor(event: StreamEvent): GmProcessorUi? {
