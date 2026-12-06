@@ -62,7 +62,7 @@ $env:JAVA_HOME='C:\Users\612co\AppData\Local\Temp\opencode\jdk17\jdk-17.0.20.1+1
 - **Hub-Spoke**: Hub (laptop) does LLM + RAG + 500MB rules DB. Spoke (phone) is the 9-tab native client: dice, roster, ladder, vaults, journal, oracle.
 - **API Contract**: `shared/openapi.yaml` v0.1.0 — both sides build against this.
 - **Local-Only Fallback**: Ollama (local) → Raw FTS5 excerpts (always works). No cloud tiers.
-- **Rules DB**: FTS5 in `data/pathfinder_rag.db` (gitignored). Rebuild via `hub/scripts/rebuild_rags.py`; the device extract ships at `spoke_kt/app/src/main/assets/rules/pathfinder_rag.db` (Git LFS — raw `.db`, AGP decompresses `.gz` assets at build time so gzip must not be used)
+- **Rules DB**: FTS5 v2 in `data/pathfinder_rag_v2.db` (gitignored; `entities` + `rules_fts`, built by `hub/scripts/build_rag_v2.py`). Rebuild via `hub/scripts/rebuild_rags.py` (`--spoke` also re-gzips the device asset); the device asset ships at `spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin` (Git LFS — gzipped spoke-profile v2 build, gunzipped at runtime by `DatabaseAssetManager`). Legacy v1 `data/pathfinder_rag.db` is fallback-only.
 
 ## Native Lane (`spoke_kt/`)
 - **Separation**: every micro-agent (GM, encounter, loot, continuity, maps) runs on the Python Hub. Kotlin is strictly state-management (`ViewModel`/`StateFlow`) + rendering (Compose) — no LLM, no rules logic on-device beyond the bundled FTS5 read path.
