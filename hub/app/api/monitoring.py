@@ -191,6 +191,41 @@ async def check_rules_db(settings) -> tuple[bool, str]:
         return False, str(e)
 
 
+async def check_semantic_sidecar(settings) -> tuple[bool, str]:
+    """Surface the semantic sidecar's vec state without failing readiness.
+
+    A degraded sidecar is fail-visible, not fatal: vector search is
+    unavailable and the RAG path falls back to lexical FTS5 by design, so the
+    service can still handle requests. This check reports the state in the
+    ``semantic_vec`` entry and never flips readiness to not_ready.
+    """
+    from app.rag.semantic_spine.store import SemanticStore
+
+    if not settings.semantic_enabled:
+        return True, "disabled"
+    index_path = settings.semantic_index_path
+    if not index_path.is_file():
+        return True, "absent; lexical fallback"
+    source = next((p for p in settings.db_paths if p.exists()), None)
+    if source is None:
+        return True, "no rules source; lexical fallback"
+
+    def _probe() -> dict:
+        return SemanticStore(index_path, source).status(deep=False)
+
+    try:
+        status = await anyio.to_thread.run_sync(_probe)
+    except Exception as e:
+        return True, f"unavailable ({type(e).__name__}); lexical fallback"
+    state = status.get("state", "unknown")
+    if state == "ready":
+        return True, "ok"
+    if state == "degraded":
+        reason = status.get("vec_reason", "sqlite-vec unavailable")
+        return True, f"degraded ({reason}); lexical fallback"
+    return True, f"{state}; lexical fallback"
+
+
 async def check_disk_space() -> tuple[bool, str]:
     """Check available disk space."""
     disk = psutil.disk_usage('/')
@@ -249,6 +284,12 @@ async def readiness(
     checks["rules_db"] = rules_msg
     if not rules_ok:
         all_healthy = False
+
+    # Semantic sidecar (surfaced, never fails readiness - lexical fallback)
+    semantic_ok, semantic_msg = await check_semantic_sidecar(settings)
+    checks["semantic_vec"] = semantic_msg
+    if not semantic_ok:
+        all_healthy = False
     
     # Disk space
     disk_ok, disk_msg = await check_disk_space()
@@ -292,6 +333,12 @@ async def detailed_health(
     rules_ok, rules_msg = await check_rules_db(settings)
     checks["rules_db"] = rules_msg
     if not rules_ok:
+        all_healthy = False
+
+    # Semantic sidecar (surfaced, never fails readiness - lexical fallback)
+    semantic_ok, semantic_msg = await check_semantic_sidecar(settings)
+    checks["semantic_vec"] = semantic_msg
+    if not semantic_ok:
         all_healthy = False
     
     # Disk space
