@@ -7,6 +7,8 @@
 Generate endpoints — Typed generators (character, npc, monster, boss, map, campaign, encounter).
 """
 
+import asyncio
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path
@@ -23,6 +25,8 @@ from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.ollama_client import OllamaClient
 from app.llm.orchestrator import LLMOrchestrator
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/generate", tags=["gm"])
 
@@ -286,11 +290,20 @@ async def generate_endpoint(
 
     orchestrator = LLMOrchestrator(repo)
     try:
-        result = await orchestrator.generate(
-            prompt=request.prompt,
-            edition=request.edition,
-            mode=kind,
-        )
+        try:
+            result = await asyncio.wait_for(
+                orchestrator.generate(
+                    prompt=request.prompt,
+                    edition=request.edition,
+                    mode=kind,
+                ),
+                timeout=get_settings().llm_ask_budget_s,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "POST /generate/%s timed out after %.1fs", kind, get_settings().llm_ask_budget_s
+            )
+            raise HTTPException(status_code=503, detail="Local LLM timed out.") from None
     finally:
         await orchestrator.close()
     return GenerateResponse(

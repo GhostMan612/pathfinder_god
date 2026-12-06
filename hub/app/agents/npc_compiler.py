@@ -301,6 +301,7 @@ class NPCCompilerAgent:
             temperature=0.3,
             num_predict=1200,
             validate=_validate,
+            attempt_timeout_s=self.settings.llm_builder_attempt_timeout_s,
         )
         if outcome.data is not None and "model" in validated:
             npc = self._stat_block_from_model(

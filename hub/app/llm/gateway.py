@@ -6,8 +6,9 @@
 
 The laptop runs one resident model, so every generation is serialized through a
 priority queue and a semaphore. Interactive turns enqueue at priority 0; builder
-and other background jobs enqueue at priority 1. Queue overflow blocks the
-producer instead of dropping work. Builder/JSON/rules results are cached; chat,
+and other background jobs enqueue at priority 1. Queue admission waits at most
+llm_gateway_queue_admit_s when the queue is full, then raises TimeoutError
+instead of blocking the producer forever. Builder/JSON/rules results are cached; chat,
 GM, and narration results are never cached because the same prompt must be able
 to produce a different scene.
 """
@@ -109,7 +110,18 @@ class LlmGateway:
             sequence=next(self._sequence),
             future=future,
         )
-        await self._queue.put(ticket)
+        try:
+            await asyncio.wait_for(
+                self._queue.put(ticket),
+                timeout=max(0.0, float(self._s.llm_gateway_queue_admit_s)),
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "LLM gateway queue full: admission timed out after %.1fs (waiting=%s)",
+                self._s.llm_gateway_queue_admit_s,
+                self._waiting,
+            )
+            raise
         self._waiting += 1
         try:
             await future

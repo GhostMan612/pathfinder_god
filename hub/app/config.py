@@ -52,12 +52,22 @@ class Settings(BaseSettings):
     ollama_temperature: float = 0.3
     ollama_timeout_s: float = 600.0
     llm_turn_budget_s: float = 30.0  # total LLM phase budget for one solo turn
+    # H3 bounds (same wait_for(deadline) shape as the solo-turn budget):
+    # continuity runs up to 4 sequential LLM calls per session, so its total
+    # budget is 4x the single-call precedent; a builder attempt is one call;
+    # /ask and /generate/{kind} run a fixed 3-turn ReAct loop plus tools.
+    llm_continuity_budget_s: float = 120.0  # total LLM budget for one process_session / summarize_session call
+    llm_builder_attempt_timeout_s: float = 30.0  # per-attempt timeout for builder JSON generations
+    llm_ask_budget_s: float = 120.0  # total budget for one orchestrator.generate from a foreground endpoint
 
     # --- LLM gateway / queue ---
     # One resident model on the laptop: the semaphore serializes generations.
     # Interactive turns use priority 0; background builders use priority 1.
     llm_gateway_max_inflight: int = 1
     llm_gateway_queue_limit: int = 100
+    # Max wait to enqueue when the gateway queue is full; admission used to
+    # block indefinitely (H3). Past this the caller gets TimeoutError.
+    llm_gateway_queue_admit_s: float = 60.0
     # Builder/JSON/rules summaries are deterministic and validated, so a short
     # cache is safe. Chat/GM/narration tasks are never cached.
     llm_gateway_cache_ttl_s: float = 600.0

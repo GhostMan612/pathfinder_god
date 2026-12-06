@@ -302,6 +302,7 @@ class EncounterBuilderAgent:
             temperature=0.2,
             num_predict=800,
             validate=_validate_selection,
+            attempt_timeout_s=self._settings.llm_builder_attempt_timeout_s,
         )
 
         selection = validated.get("selection")
