@@ -629,7 +629,10 @@ class SoloLoop:
             "and end by asking what the hero does."
         )
         try:
-            text = await self._generate_narration(prompt, campaign_id=0)
+            text = await asyncio.wait_for(
+                self._generate_narration(prompt, campaign_id=0),
+                timeout=self._settings.llm_turn_budget_s,
+            )
             if text and text.strip():
                 return text.strip()
         except Exception as exc:

@@ -9,6 +9,7 @@ Uses a fake HTTP client so no Ollama process or network is required.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -278,5 +279,45 @@ async def test_cancel_while_waiting_releases_slot():
             == "answer:after"
         )
         assert gateway.stats()["cancelled"] == 1
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.asyncio
+async def test_queue_full_admission_times_out_instead_of_hanging():
+    """When the gateway queue is full, admission waits at most
+    llm_gateway_queue_admit_s and then raises TimeoutError. Without the
+    bound, the producer blocked on queue.put() forever (H3)."""
+    client = _FakeClient(block_prompt="held")
+    gateway = LlmGateway(
+        _settings(llm_gateway_queue_limit=1, llm_gateway_queue_admit_s=0.2),
+        client_factory=lambda: client,
+    )
+    try:
+        held = asyncio.create_task(
+            gateway.generate("held", task="chat", priority=1)
+        )
+        await asyncio.wait_for(client.started.wait(), timeout=2)
+        queued = asyncio.create_task(
+            gateway.generate("queued", task="chat", priority=1)
+        )
+        deadline = time.monotonic() + 2.0
+        while gateway._queue.qsize() == 0 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert gateway._queue.qsize() == 1
+
+        started = time.monotonic()
+        with pytest.raises(asyncio.TimeoutError):
+            await gateway.generate("third", task="chat", priority=1)
+        assert time.monotonic() - started < 2.0
+
+        client.release.set()
+        await asyncio.wait_for(asyncio.gather(held, queued), timeout=2)
+        assert (
+            await asyncio.wait_for(
+                gateway.generate("after", task="chat"), timeout=2
+            )
+            == "answer:after"
+        )
     finally:
         await gateway.close()
