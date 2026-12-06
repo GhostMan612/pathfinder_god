@@ -2455,6 +2455,42 @@ components:
             type: object
           type: array
           title: Decisions
+        encounters:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Encounters
+        campaign_events:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Campaign Events
+        location_edges:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Location Edges
+        combatants:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Combatants
+        campaign_turns:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Campaign Turns
+        solo_state:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Solo State
         exported_at:
           type: string
           title: Exported At
@@ -2473,6 +2509,12 @@ components:
       - party_members
       - notes
       - decisions
+      - encounters
+      - campaign_events
+      - location_edges
+      - combatants
+      - campaign_turns
+      - solo_state
       - exported_at
       - version
       title: CampaignExport

@@ -11,6 +11,7 @@ Synthetic names only.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -416,6 +417,26 @@ async def test_json_campaign_export_import_round_trip(authenticated_client) -> N
     repo = get_repo()
     seeded = _seed_campaign(repo, "JSON CAMPAIGN")
 
+    # OD-A: the round trip must also carry the solo-play tables — one turn
+    # and a combat-phase solo state that points at the seeded hero.
+    repo.record_turn(
+        seeded["campaign"].id,
+        3,
+        "SAMPLE HERO",
+        "attacks",
+        "The hero swings at the goblin.",
+        outcome={"hit": True},
+        dice=[{"sides": 20, "result": 17}],
+    )
+    repo.update_solo_state(
+        seeded["campaign"].id,
+        phase="combat",
+        round_num=2,
+        active_combatant_id=seeded["hero"],
+        turn_order=[seeded["hero"]],
+        world_tick=7,
+    )
+
     export_response = authenticated_client.get(
         f"/campaign/export?campaign_id={seeded['campaign'].id}"
     )
@@ -426,6 +447,12 @@ async def test_json_campaign_export_import_round_trip(authenticated_client) -> N
     assert len(exported["items"]) == 1
     assert len(exported["quests"]) == 1
     assert len(exported["decisions"]) == 1
+    assert len(exported["encounters"]) == 1
+    assert len(exported["campaign_events"]) == 3
+    assert len(exported["location_edges"]) == 1
+    assert len(exported["combatants"]) == 1
+    assert len(exported["campaign_turns"]) == 1
+    assert len(exported["solo_state"]) == 1
 
     target = repo.create_campaign("JSON TARGET")
     import_response = authenticated_client.post(
@@ -444,6 +471,90 @@ async def test_json_campaign_export_import_round_trip(authenticated_client) -> N
             ).fetchone()[0]
             == 1
         )
+        # Solo-play tables survive with ids remapped to the target rows:
+        # locations/npcs/items by name, combatants/encounters by insert.
+        new_town = conn.execute(
+            "SELECT id FROM locations WHERE campaign_id = ? AND name = 'SAMPLE TOWN'",
+            (target.id,),
+        ).fetchone()[0]
+        new_cave = conn.execute(
+            "SELECT id FROM locations WHERE campaign_id = ? AND name = 'SAMPLE CAVE'",
+            (target.id,),
+        ).fetchone()[0]
+        new_hero = conn.execute(
+            "SELECT id FROM combatants WHERE campaign_id = ? AND name = 'SAMPLE HERO'",
+            (target.id,),
+        ).fetchone()[0]
+        new_npc = conn.execute(
+            "SELECT id FROM npcs WHERE campaign_id = ? AND name = 'SAMPLE MERCHANT'",
+            (target.id,),
+        ).fetchone()[0]
+        new_item = conn.execute(
+            "SELECT id FROM items WHERE campaign_id = ? AND name = 'SAMPLE SWORD'",
+            (target.id,),
+        ).fetchone()[0]
+        encounter = conn.execute(
+            "SELECT * FROM encounters WHERE campaign_id = ?", (target.id,)
+        ).fetchone()
+        assert encounter is not None
+        assert encounter["kind"] == "door"
+        assert encounter["status"] == "active"
+        assert encounter["summary"] == "SAMPLE DOOR"
+        assert encounter["location_id"] == new_cave
+        encounter_state = json.loads(encounter["state_json"])
+        assert encounter_state["npc_id"] == new_npc
+        assert encounter_state["combatant_id"] == new_hero
+        events = conn.execute(
+            "SELECT * FROM campaign_events WHERE campaign_id = ? ORDER BY tick, id",
+            (target.id,),
+        ).fetchall()
+        assert len(events) == 3
+        assert json.loads(events[0]["data_json"]) == {
+            "npc_id": new_npc,
+            "combatant_id": new_hero,
+        }
+        assert events[0]["location_id"] == new_town
+        created = next(e for e in events if e["kind"] == "encounter_created")
+        assert created["location_id"] == new_cave
+        enc_event = next(e for e in events if e["kind"] == "sample_encounter")
+        assert enc_event["encounter_id"] == encounter["id"]
+        assert enc_event["location_id"] == new_cave
+        assert json.loads(enc_event["data_json"]) == {
+            "encounter_id": encounter["id"],
+            "item_id": new_item,
+        }
+        edge = conn.execute(
+            "SELECT * FROM location_edges WHERE campaign_id = ?", (target.id,)
+        ).fetchone()
+        assert edge is not None
+        assert (edge["from_location_id"], edge["to_location_id"]) == (new_town, new_cave)
+        assert edge["travel_ticks"] == 2
+        combatant = conn.execute(
+            "SELECT * FROM combatants WHERE campaign_id = ?", (target.id,)
+        ).fetchone()
+        assert combatant is not None
+        assert combatant["kind"] == "hero"
+        assert combatant["hp"] == 30
+        assert combatant["max_hp"] == 30
+        turn = conn.execute(
+            "SELECT * FROM campaign_turns WHERE campaign_id = ?", (target.id,)
+        ).fetchone()
+        assert turn is not None
+        assert turn["turn_num"] == 3
+        assert turn["actor"] == "SAMPLE HERO"
+        assert turn["action"] == "attacks"
+        assert json.loads(turn["outcome_json"]) == {"hit": True}
+        assert json.loads(turn["dice_json"]) == [{"sides": 20, "result": 17}]
+        state = conn.execute(
+            "SELECT * FROM solo_state WHERE campaign_id = ?", (target.id,)
+        ).fetchone()
+        assert state is not None
+        assert state["phase"] == "combat"
+        assert state["round_num"] == 2
+        assert state["current_location_id"] == new_cave
+        assert state["active_combatant_id"] == new_hero
+        assert json.loads(state["turn_order_json"]) == [new_hero]
+        assert state["world_tick"] == 7
 
 
 @pytest.mark.asyncio
