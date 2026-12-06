@@ -447,6 +447,52 @@ async def test_json_campaign_export_import_round_trip(authenticated_client) -> N
 
 
 @pytest.mark.asyncio
+async def test_export_and_backup_missing_campaign_404(authenticated_client) -> None:
+    """OD-D: /export and /backup 404 for an unknown campaign id — and must
+    not create the campaign they were asked for (OD-M5)."""
+    from app.api.deps import get_repo
+
+    get_repo.cache_clear()
+    repo = get_repo()
+    assert not repo.campaign_exists(424242)
+
+    export_response = authenticated_client.get("/campaign/export?campaign_id=424242")
+    assert export_response.status_code == 404, export_response.text
+    assert export_response.json()["detail"] == "no campaign 424242"
+
+    backup_response = authenticated_client.get("/campaign/backup?campaign_id=424242")
+    assert backup_response.status_code == 404, backup_response.text
+    assert backup_response.json()["detail"] == "no campaign 424242"
+
+    assert not repo.campaign_exists(424242)
+
+
+@pytest.mark.asyncio
+async def test_backup_unserializable_row_503(authenticated_client) -> None:
+    """OD-D: a row holding a value json.dumps cannot encode (a BLOB where
+    TEXT belongs) is a clean 503 on /backup, not a 500 with a traceback."""
+    from app.api.deps import get_repo
+
+    get_repo.cache_clear()
+    repo = get_repo()
+    seeded = _seed_campaign(repo, "BACKUP 503 CAMPAIGN")
+    repo.insert_session_notes(seeded["campaign"].id, [(1, "gm", "CLEAN NOTE")])
+    with repo._conn() as conn:
+        conn.execute(
+            "UPDATE session_notes SET content = ? WHERE campaign_id = ?",
+            (b"\x00\x01not-utf8", seeded["campaign"].id),
+        )
+
+    backup_response = authenticated_client.get(
+        f"/campaign/backup?campaign_id={seeded['campaign'].id}"
+    )
+    assert backup_response.status_code == 503, backup_response.text
+    assert (
+        backup_response.json()["detail"] == "Campaign export could not be serialized."
+    )
+
+
+@pytest.mark.asyncio
 async def test_campaign_db_routes(authenticated_client, tmp_path: Path) -> None:
     from app.api.deps import get_repo
 
