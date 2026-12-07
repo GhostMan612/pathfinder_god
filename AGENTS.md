@@ -53,6 +53,38 @@ $env:JAVA_HOME='C:\Users\612co\AppData\Local\Temp\opencode\jdk17\jdk-17.0.20.1+1
    // ============================================================
    ```
 
+## Portfolio Rules (merged from the skills-pack AGENTS.md, 7 Dec 2026)
+
+Only rules genuinely missing here and applicable to this repo were
+taken; the rest were considered and rejected (see the PR body).
+Each rule below is already consistent with current code — it locks
+in practice, it does not demand a refactor.
+
+7. **PowerShell 5.1** — every `.ps1` in this repo
+   (`tools/chain-watcher.ps1`, `spoke_kt/scripts/device-test.ps1`,
+   `tools/ollama/*.ps1`, `Start_PathfinderGod.ps1`) must run on
+   Windows PowerShell 5.1 (no PS 7-only `??` or `? :`). Save
+   `.ps1`/`.psm1` as UTF-8 with BOM; JSON/SSH configs as UTF-8
+   without BOM. Never mutate User/Machine registry `PATH` —
+   snapshot and restore verbatim in `Process` scope only.
+8. **Subprocesses: fixed argv, never `shell=True`** — spawn with a
+   `list[str]` command, `shell=False`, an explicit timeout on
+   every wait, and UTF-8 with `errors="replace"` on any output
+   handle. This is already how `tools/command_center/services.py`
+   `ManagedProcess` works; keep it that way. (`stdin=DEVNULL`
+   and an allowlisted env dict were NOT adopted: current code
+   copies `os.environ` and leaves stdin unset — changing that
+   is a code change, not a rule import.)
+9. **QA D15 run records** — one JSON file per QA run at
+   `docs/qa/runs/<date>_<sha>.json` (never a single accumulating
+   file), status `pass | fail | flaky | quarantined`. Decision
+   from PR #89, restated here as a standing agent rule.
+   (`docs/qa/` does not exist on main yet — the first QA run
+   creates it.)
+10. **Leak-scan test hygiene** — never commit a static secret
+    literal in a test; generate planted tokens dynamically.
+    Print only the first 4 characters of any finding.
+
 ## Session Workflow
 1. Read `blueprints/SESSION_HANDOFF.md` → `RULES.md` → `blueprints/CURRENT_STATE.md`
 2. Work from relevant `blueprints/blueprint-sections/BP-*.md`
