@@ -7,17 +7,20 @@ concentrates at the decision gates.
 
 ## Status board
 
-Pilot: Sovereign Council chain in `pathfinder_god` (branch
-`council-chain-pilot`, off `main` at `33a969a`). Partners: Muse
-(Phoenix, reviewer/gatekeeper) and OpenCode on Glenn's laptop
-(builder). Glenn is the only merge authority; nothing merges without
-his explicit approval. PR #2 (solo campaign loop) stays draft until he
-says otherwise. Current step: pilot install — chain scaffold,
-`sovereign-chain` MCP server, and laptop watcher in place; first live
-turn not yet run. Next: a real change goes through the loop
-(intent → spec → plan → build → review → present) and the decision
-log records it. See `PILOT.md` for the loop in plain words and
-`../COUNCIL.md` for the roles and gate rules.
+Chain: Sovereign Council chain in `pathfinder_god`, live on `main`
+since PR #53 merged `council-chain-pilot` (19 Nov 2026, `167dff0`).
+Partners: Muse (Phoenix, reviewer/gatekeeper) and OpenCode on Glenn's
+laptop (builder). Glenn is the only merge authority; nothing merges
+without his explicit approval. Main is at `f9d2a2c` (29 Nov 2026).
+PR #2 (solo campaign loop) merged 11 Nov 2026. Three changes have run
+the full loop — intent → spec → plan → review — since install
+(typed-resume-token, hub-ollama-host-idle-window, llm-generation-bound);
+their implementations landed direct-to-main, not through PRs, so the
+RSI baseline is still 0 of 3 and restarts at the next 3 PRs (see
+`evals/metrics/baseline.md`). The pilot branch `council-chain-pilot`
+is an ancestor of `main` and no longer the working branch. See
+`PILOT.md` for the loop in plain words and `../COUNCIL.md` for the
+roles and gate rules.
 
 ## Stages
 
