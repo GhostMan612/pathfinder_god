@@ -39,3 +39,13 @@ Reference set handed over by Glenn, 7 Dec 2026. Written for SovereignStoryWeaver
 Packs that matter most here: Pack 2 (LLM Director — `MapScene` already carries biome, lights, and fog; the GM narration stream is the look-ahead window), Pack 4 (crossfades — `AudioService.playBgm()` ramps linearly today; the pack's equal-power cos/sin pair is a five-line drop-in), Pack 5 (LUFS — no loudness normalization anywhere in the clone, a real hearing-safety gap). Pack 3's generative-SFX tier conflicts with the lane's local-only rule; `tools/gen_audio.py` was deliberately deleted and must not be resurrected.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/adaptive-soundscapes-godot-room-master-handbook-notes.md` (656 lines) on Phoenix's side.
+
+# Metered AI Proxy, Trial Guardrails & Audio FinOps Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 7 Dec 2026. Written for SovereignStoryWeaver (cloud TTS + 10-day trial + Play Billing) and re-read for Pathfinder God — Pathfinder is single-user, local-only, no accounts, no billing, no trial, no metering anywhere in the hub, so Packs 2–4 are do-not-build and only the proxy shape, quota metering, breaker, and zero-retention logging transfer to the planned cloud-LLM brain port. Keep in repo so any agent working the brain port can read the same source.
+
+- `metered_ai_proxy_trial_guardrails_audio_finops_complete_10_pack_masterbook.pdf` — Metered AI Proxy, Trial Guardrails & Audio FinOps Complete 10-Pack Masterbook, all 10 packs, 11 pp (Zero-Key Thin Proxy Architecture; Ten-Day Trial Entitlement State Machine; Play Billing RTDN & Webhook Verification; Trial Abuse Prevention & Play Integrity; Unit Economics Cost Per Listening Hour; Shared Audio Script Caching Strategy; Redis Quota Metering & Soft/Hard Limits; Privacy Zero-Retention Book Handling; Multi-Provider Failover & Circuit Breakers; FinOps Telemetry Alerts & Launch Checklist)
+
+Packs that matter most here: Pack 1 (thin proxy — the shape for the hub holding cloud credentials server-side), Pack 7 (quota metering — the gateway already has the admission path and `X-RateLimit-*` headers; use SQLite/in-process counters, not Redis, for a single user), Pack 9 (failover/breakers — the brain-port version degrades the *next* turn to local Ollama instead of cutting a turn mid-stream). Gate first: `POST /ask` is unauthenticated today (keyless-local defaults) and must be closed before any cloud credential lands in the hub.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/metered-ai-proxy-master-handbook-notes.md` (705 lines) on Phoenix's side.
