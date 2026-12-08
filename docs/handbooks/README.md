@@ -191,3 +191,27 @@ Fit here: Pack 5 (SHA pinning — the hub's ci.yml is tag-pinned: checkout@v4, s
 Corrections: Pack 8 §2 names the token-scope limit IN THE BOOK ITSELF (first handbook to state it: standard fine-grained PATs without the workflows scope cannot push edits to .github/workflows/*.yml — agents draft workflow patches for human review and local push). Pack 8's draft-PR lifecycle command VIOLATES Glenn's Rule 11 (gh pr ready && gh pr merge --squash --delete-branch chains the branch delete after the merge — the && does not save it — ready → verify the merge commit on main → delete as a separate step). All three SHAs printed in Packs 5–7 are REAL (verified live via gh api). Template 2's hostile audit was run against current heads — headline items clean (no pull_request_target anywhere; no raw ${{ github.event.* }} in run: blocks; the two continue-on-error hits are benign, both on upload-artifact steps). Glenn's Rules 9–12 still need appending (the 10-pack absorbed only one — the token limit).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/git-cicd-master-handbook-notes.md` (595 → 1,320 lines) on Phoenix's side.
+
+# Testing / QA Master Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the hub can read the same source.
+
+- `testing_qa_master_complete_masterbook_4_u7fo.pdf` — Testing / QA Master Complete 10-Pack Masterbook, all 10 packs, 21 pp (Test Pyramid, Unit Tests & Doubles; Integration, Contract, DB/API & Flow Testing; E2E, Compose UI, ADB Device QA & CI Gates; Property-Based Testing, Fuzzing & Mutation Testing; Snapshot, Visual Regression & Golden-File Testing; Async, Concurrency, Race-Condition & Stress Testing; AI, RAG & Agent Evaluation: Golden Sets & Recall@K; Performance, Load & Soak Testing; Flaky-Test Triage, Coverage Strategy & Quality CI; QA Strategy Gallery & Master Index). This is the 10-pack EXPANSION of the original 4-pack (Packs 1–3 reproduced verbatim; Packs 4–9 new; Pack 10 revised — 20-row superset decoder, all 13 original rows preserved + 7 new; the 4-pack's Top 8 Golden Rules and Templates A–C are NOT reprinted — retained in the notes §10.5/§10.6, still valid).
+
+Fit here: Pack 7 (the build spec for the hub's missing golden Recall@5 CI gate — the hub already computes recall_at_5 at benchmark.py:209/:396/:405, GoldenCase NamedTuple already in the file — but there is no committed golden JSONL, a synthetic 10-record corpus instead of 50–200 real queries, a FakeBenchEmbedder instead of the real EmbeddingGemma spine, no 15–20% negatives, and no CI gate), Pack 9 (PR-B is NOT a flake — deterministic Spoke-Unit-Tests failure on two heads matches none of the 5 flake root causes; past the 24-hour quarantine SLA; needs a tracked issue and a bug hunt, not re-runs), Pack 2 (hub TestClient shape already there — the gap is running it), Pack 8 (k6 + tracemalloc soak — zero hits today), Pack 4 (adoption — zero PBT/mutation tooling; highest ROI: hub FTS5 query build/parse).
+
+Corrections: internal contradiction resolved in favor of Pack 9 (Pack 3 §4 CI starter is tag-pinned @v4 while Pack 9 §2 template is SHA-pinned — both Pack 9 pins VERIFIED real: checkout v4.2.2, upload-artifact v4.6.2 19 Mar 2025; first CI template in any handbook SHA-pinned as printed; caveats: v4.6.2 predates the Dec 2025 punycode fix — v7 exists; template assumes uv while the hub has no uv.lock; no paths: filter, no concurrency:). Decoder is a strict superset — no regression. Pack 8's p95<150 ms is a template number, not a measured baseline (Perf audit: everything unquantified); Pack 8's k6 example port 8000 is a placeholder — the Perf notes' 8787 production-port warning still stands.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/qa-master-handbook-notes.md` (627 → 1,611 lines) on Phoenix's side.
+
+## v1.2 (6 Dec 2026) — Patched (Full QA-M14/QA-M15)
+
+- **File:** `testing_qa_complete_masterbook_v1_2.pdf` (replaces the v1.0 PDF; the v1.1 update never landed on this branch — it arrives with v1.2, jumping v1.0 → v1.2).
+- **Exactly ONE content change site** vs v1.1: the Pack 9 p.1 QA-M15 callout revised.
+- **C2 FIXED** — the QA-M15 callout now names `docs/qa/device_results.json`, requires `timestamp_utc` + `suite_name`, and prints a JSON object (the v1.1 gaps — no timestamp, no test/suite name, no storage location, no example JSON — are closed).
+- **C4 partially restored** — the 24-hour quarantine SLA is back, for flakes only.
+- **C5 still dropped** — test-data builders remain out of the book; carried as standing practice.
+- **C6/C7 still wrong** — Pack 3 §4 YAML starter still tag-pinned `@v4`; `--cov-fail-under=80` still a hard gate as printed.
+- **C10 new** — the v1.2 title overstates ("Full QA-M14/QA-M15"): QA-M14 is still a callout, not a section, with no example test body, no CI placement, no decoder row.
+- **New decisions D15–D17** — see the notes (v1.2 section).
+- **Lens:** delta track against the v1.2 section; the v1.0 findings stand as filed.
