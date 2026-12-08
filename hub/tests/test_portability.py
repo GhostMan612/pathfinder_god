@@ -766,6 +766,13 @@ def _seed_golden_campaign(repo: CampaignRepository) -> dict:
         turn_order=[seeded["hero"]],
         world_tick=7,
     )
+    # The seed's add_session_note appends to sessions.raw_log, NOT to the
+    # session_notes table (sessions_repo.add_session_note) — so the golden
+    # seed needs one real session_notes row, or the notes export path
+    # carries nothing and the golden counts would pin an empty table.
+    repo.insert_session_notes(
+        seeded["campaign"].id, [(1, "gm", "SAMPLE SESSION NOTE")]
+    )
     return seeded
 
 
