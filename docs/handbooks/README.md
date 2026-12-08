@@ -69,3 +69,15 @@ Reference set handed over by Glenn, 7 Dec 2026. Godot 4.7 + Android ADB is the 3
 Packs that matter most here: Pack 8 (dual-device QA loop — QA D15 is decided but has zero run files; `docs/qa/` does not exist yet, and Pack 8's `gfxinfo` framestats + screenshot-proof steps have never run here), Pack 7 (Android ADB MCP — a new tool on the bench, not a replacement for the proven Gradle + raw-`adb` path; adopt only with `ALLOW_SHELL=0` and the serial pinned; the Moto G serial is recorded nowhere in the repo), Pack 5 (Godot 4.7 MCP — its HTTP leg runs on `:8000`, which is the hub's port; any future Godot leg must re-port that side or stay stdio-only, like the hub's own six-tool MCP server). Pack 9's drop-in AGENTS.md is reference only and explicitly NOT applied — this repo keeps its own AGENTS.md. Pack 4's DAW/Tracktion material is Toxic Creationz territory, not Pathfinder's.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/creative-hardware-mcps-master-handbook-notes.md` (585 lines) on Phoenix's side.
+
+# Godot 4 Cheat Sheets (4-Pack) — Master Handbook v1.1 (Dec 2026)
+
+Reference set handed over by Glenn, 7 Dec 2026. Godot is the later 3D vehicle for Pathfinder's dungeon-world RTS direction — GATED today (`KOTLIN_PORT_SPEC.md` §4: "No Unity, no Godot, no game engine"; `docs/FOR_MUSE.md` Phase 2, trigger is Glenn's call). Keep in repo so any agent working the 3D leg can read the same source when the gate opens.
+
+- `godot4_complete_4_pack_masterbook.pdf` — Godot 4 Cheat Sheets, all 4 packs combined v1.1, 14 pp (Pack 1 UI, Menus, HUDs & Transitions Quick-Peek; Pack 2 Shaders, Lighting, Particles, Camera Juice & Audio FX; Pack 3 Architecture, Signals, Resources, FSMs & Save/Export; Pack 4 Capstone Visual Node Gallery & Prompt-Builder)
+
+v1.1 patch (Drive, 7 Dec 2026): Pack 2 §07 16 KB Android export row corrected from "Godot 4.4+" to "Godot 4.5+ / NDK r28b export templates + zipalign -P 16" — the only change vs the pre-patch PDF (verified by full-text diff). The ITU-R BS.1770 / -1.5 dBTP clarification lives in the 10-Pack edition, not this 4-pack. Not the nested "10-Pack Masterbook (Complete Box Set)" subfolder in the same Drive folder — that is a different expansion.
+
+Packs that matter most here: Pack 3 (architecture/signals/FSMs/save-export — transfers to the encounter/stage design), Pack 2 (camera juice/audio FX — the pit and SFX direction), Pack 4 (node gallery/prompt-builder — the "call it by name" index for the 3D leg). One live note even while gated: the 16 KB rule already applies to the spoke's own APK via its native Filament libraries.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/godot4-master-handbook-notes-pathfinder-god.md` (964 lines) on Phoenix's side.
