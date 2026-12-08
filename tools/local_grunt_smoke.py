@@ -61,6 +61,7 @@ def main() -> int:
             root=root,
             mode="apply",
             edits=proposal["proposal"]["edits"],
+            confirm=True,
         )
         print("APPLY:")
         print(applied["text"])
@@ -81,6 +82,7 @@ def main() -> int:
                 root=root,
                 mode="apply",
                 edits=[{"path": "multi.txt", "old": "x", "new": "y"}],
+                confirm=True,
             )
             print("SMOKE FAIL: ambiguous edit was applied", file=sys.stderr)
             return 1

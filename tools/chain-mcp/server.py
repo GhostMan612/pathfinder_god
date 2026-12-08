@@ -277,6 +277,48 @@ def next_decision_id(chain):
     return (max(found) + 1) if found else 1
 
 
+def _decision_entries(text):
+    """Split DECISIONS.md into (entry_id, block) pairs by D-#### heading."""
+    headings = list(DECISION_ID_RE.finditer(text))
+    entries = []
+    for i, match in enumerate(headings):
+        start = match.start()
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
+        entries.append((f"D-{int(match.group(1)):04d}", text[start:end]))
+    return entries
+
+
+def _find_duplicate_decision(chain, question, decision, reason, author):
+    """Return (entry_id, signature) of an existing identical decision, or None.
+
+    Idempotency (MB3-m4): a retried append of the same (question,
+    decision, reason, author) must not create a second D-#### entry —
+    a retry after a lost response is the exact case idempotency exists
+    for. The model and timestamp are NOT part of the key: a retry may
+    carry a different model or land a second later.
+    """
+    decisions_file = chain.root / "decisions" / "DECISIONS.md"
+    if not decisions_file.is_file():
+        return None
+    text = chain.read_text(decisions_file)
+    want = (question.strip(), decision.strip(), reason.strip(), author.strip())
+    field_patterns = (
+        ("question", re.compile(r"^- \*\*Question:\*\* (.*)$", re.MULTILINE)),
+        ("decision", re.compile(r"^- \*\*New decision:\*\* (.*)$", re.MULTILINE)),
+        ("reason", re.compile(r"^- \*\*Reason:\*\* (.*)$", re.MULTILINE)),
+        ("author", re.compile(r"^- \*\*Signature:\*\* ([^/]*)/", re.MULTILINE)),
+    )
+    for entry_id, block in _decision_entries(text):
+        fields = {}
+        for key, pattern in field_patterns:
+            match = pattern.search(block)
+            fields[key] = match.group(1).strip() if match else None
+        if tuple(fields[k] for k in ("question", "decision", "reason", "author")) == want:
+            sig = re.search(r"^- \*\*Signature:\*\* (.*)$", block, re.MULTILINE)
+            return entry_id, sig.group(1).strip() if sig else ""
+    return None
+
+
 def do_chain_append_decision(chain, args):
     for field in ("question", "decision", "reason", "author"):
         if not isinstance(args.get(field), str) or not args[field].strip():
@@ -294,6 +336,18 @@ def do_chain_append_decision(chain, args):
         if not isinstance(value, str):
             return tool_error("`%s` must be a string." % field_name,
                               "INVALID_PARAMS")
+
+    duplicate = _find_duplicate_decision(
+        chain, args["question"], args["decision"], args["reason"], args["author"])
+    if duplicate is not None:
+        entry_id, signature = duplicate
+        return tool_result({
+            "ok": True,
+            "entry_id": entry_id,
+            "file": "decisions/DECISIONS.md",
+            "signature": signature,
+            "duplicate": True,
+        })
 
     decisions_dir = chain.root / "decisions"
     decisions_dir.mkdir(parents=True, exist_ok=True)
