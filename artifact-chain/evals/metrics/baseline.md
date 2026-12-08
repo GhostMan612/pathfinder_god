@@ -12,11 +12,11 @@ CI first-pass, gate dwell.
 - The pilot's two-full-turns bar still comes first: no chain change
   until the loop has proven itself with two full turns.
 
-## PRs in this batch (0 of 3)
+## PRs in this batch (1 of 3)
 
 | PR | Opened | Rework rounds | First-review P0s | CI first-pass | Metrics file |
 |----|--------|---------------|------------------|---------------|--------------|
-| —  | —      | —             | —                | —             | —            |
+| #111 | 2026-12-07 | in flight | in flight | pass (chain-eval run 47997324852) | `2026-12-07-pr111.md` |
 | —  | —      | —             | —                | —             | —            |
 | —  | —      | —             | —                | —             | —            |
 
