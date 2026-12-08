@@ -59,7 +59,7 @@ python tools\local_grunt.py propose `
   --task "Replace the word alpha with gamma. Keep everything else exactly as it is." `
   --paths note.txt
 
-python tools\local_grunt.py apply --edits-file proposal.json
+python tools\local_grunt.py apply --edits-file proposal.json --confirm
 ```
 
 `--json` prints the full result object. `--root`, `--base-url`, `--model`, and
@@ -77,6 +77,14 @@ opencode mcp list
 
 The server speaks JSON-RPC 2.0 over stdio with the legacy MCP initialize
 handshake. It has no third-party dependencies.
+
+Server behaviour (MB-D hardening): batch requests are rejected with
+`-32600`; non-object params and unknown tools get `-32602`; unknown
+methods get `-32601`. An `initialize` with an unknown protocol version
+falls back to `2024-11-05` and warns on stderr. There are no
+`shutdown`/`exit` methods — end the session by closing stdin. A
+malformed tool call can never kill the server: it becomes an `isError`
+result and the loop stays alive.
 
 ## Modes
 
@@ -107,11 +115,14 @@ The result includes a `PROPOSAL JSON` block.
 ### `apply`
 
 Apply a proposal the parent has reviewed. The tool writes only when every edit
-matches exactly once; a bad edit aborts the whole batch.
+matches exactly once; a bad edit aborts the whole batch. Apply requires a
+recorded confirmation: `confirm=true` on the MCP call, `--confirm` on the
+CLI. Without it the call is refused before any file is touched.
 
 ```text
 local_grunt(mode="apply",
-  edits=[{"path":"note.txt","old":"alpha","new":"gamma"}])
+  edits=[{"path":"note.txt","old":"alpha","new":"gamma"}],
+  confirm=true)
 ```
 
 `propose` + `apply` is deliberately two steps. The 3B model is good at locating
@@ -124,8 +135,11 @@ text, but it is not trusted to write unreviewed changes.
 - 120-second timeout
 - Refuses `.git`, `node_modules`, `build`, `.gradle`, binaries, and paths outside
   the project root
+- Read refuses secret files too: `.env`, `local.properties`, keystores, APKs,
+  and databases (they used to be refused on edit only)
 - Edit/apply refuses `blueprints/`, `data/`, `assets/`, `.env`, `local.properties`,
   keystores, APKs, and databases
+- Apply requires a recorded confirmation (`confirm=true` / `--confirm`)
 - No shell, no web, no subagents, no file creation or deletion
 
 ## Test the Cores

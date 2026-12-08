@@ -30,6 +30,14 @@ const READ_FORBIDDEN = [
   /(^|\/)node_modules(\/|$)/i,
   /(^|\/)build(\/|$)/i,
   /(^|\/)\.gradle(\/|$)/i,
+  // Secret files are refused in read mode too, not just on edit
+  // (MB4-MINOR-3): a read collects the file text and sends it to the
+  // local model unscrubbed. Mirrors the secret subset of EDIT_FORBIDDEN;
+  // blueprints/data/assets stay edit-only. Keep in sync with
+  // tools/local_grunt.py READ_FORBIDDEN.
+  /(^|\/)\.env(\.|$)/i,
+  /(^|\/)local\.properties$/i,
+  /\.(apk|aab|keystore|jks|exe|db|sqlite|sqlite3)$/i,
 ]
 
 const EDIT_FORBIDDEN = [

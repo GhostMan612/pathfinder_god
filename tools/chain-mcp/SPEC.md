@@ -101,9 +101,13 @@ records `author / model / <UTC timestamp>` — the signing convention
 from COUNCIL.md. If the file does not exist it is created with the
 append-only header. If it still contains the scaffold's `No entries
 yet.` placeholder, the first entry replaces that line. Existing entries
-are never edited, reordered, or deleted. Returns
+are never edited, reordered, or deleted. Idempotent (MB3-m4): an append
+whose `(question, decision, reason, author)` already exists in the log
+returns that entry's `entry_id` with `"duplicate": true` and appends
+nothing — a retry after a lost response must not create a second entry.
+The model and timestamp are not part of the dedupe key. Returns
 `{"ok": true, "entry_id", "file": "decisions/DECISIONS.md",
-"signature"}`.
+"signature"}` (plus `"duplicate": true` on a deduped retry).
 
 ### chain_check — input: `{}`
 
