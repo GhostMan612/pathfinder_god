@@ -103,7 +103,6 @@ class GmChatViewModel(
     private val streamClient: GmStreamSource,
     private val streamUrlProvider: () -> String,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main,
-    private val onCampaignSelected: (Int) -> Unit = {},
     private val resumeSink: GmResumeSink? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(GmChatUiState())
@@ -374,15 +373,6 @@ class GmChatViewModel(
             } catch (_: Exception) {
             }
         }
-    }
-
-    fun setCampaignId(campaignId: Int) {
-        val valid = campaignId.coerceAtLeast(1)
-        onCampaignSelected(valid)
-        _state.value = _state.value.copy(
-            campaignState = _state.value.campaignState.copy(campaignId = valid),
-        )
-        refreshCampaignState(valid)
     }
 
     fun clearError() {

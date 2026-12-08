@@ -88,7 +88,6 @@ internal fun rememberGmChatViewModel(): GmChatViewModel {
             streamClient = socket,
             resumeSink = socket,
             streamUrlProvider = { prefs.streamUrl() },
-            onCampaignSelected = { prefs.setSelectedCampaignId(it) },
         )
     }
     return viewModel(factory = remember { GmChatVmFactory(delegate) })

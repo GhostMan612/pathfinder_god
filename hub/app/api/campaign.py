@@ -204,11 +204,6 @@ def _campaign_state_response(state: dict) -> CampaignStateResponse:
     )
 
 
-class NoteRequest(BaseModel):
-    prompt: str = Field(..., min_length=1, max_length=4000)
-    response: str = Field(..., min_length=1, max_length=4000)
-
-
 class CampaignExport(BaseModel):
     """Complete campaign export for backup/transfer."""
     campaign: dict

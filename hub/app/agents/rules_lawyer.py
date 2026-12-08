@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # As Above, So Below. As Within, So Without.
 # The Future Dictates the Past and the Past is Always Present.
 # ============================================================
@@ -578,25 +578,3 @@ class RulesLawyerAgent:
         async for chunk in stream:
             parts.append(chunk)
         return "".join(parts), citations
-
-
-# ══════════════════════════════════════════════════════════════
-# Standalone Tool Functions (for direct calling)
-# ══════════════════════════════════════════════════════════════
-
-async def lookup_rule_tool(query: str, repo: CampaignRepository) -> dict:
-    agent = RulesLawyerAgent(repo)
-    result = await agent.lookup_rule(query)
-    return {"name": result.name, "content": result.content, "source_book": result.source_book}
-
-
-async def calculate_dc_tool(level: int, rarity: str = "common", proficiency: str = "trained", repo: CampaignRepository = None) -> dict:
-    agent = RulesLawyerAgent(repo or CampaignRepository())
-    result = await agent.calculate_dc(level, rarity, proficiency)
-    return {"dc": result.dc, "breakdown": result.breakdown}
-
-
-async def validate_action_tool(action: str, character_sheet: dict, target: dict | None = None, repo: CampaignRepository = None) -> dict:
-    agent = RulesLawyerAgent(repo or CampaignRepository())
-    result = await agent.validate_action(action, character_sheet, target)
-    return {"legal": result.legal, "reason": result.reason, "rule_citation": result.rule_citation}

@@ -1,4 +1,4 @@
-﻿// ============================================================
+// ============================================================
 // As Above, So Below. As Within, So Without.
 // The Future Dictates the Past and the Past is Always Present.
 // ============================================================
@@ -92,21 +92,6 @@ class CombatViewModel(
         publish(current.copy(combatants = sorted, activeIndex = index))
     }
 
-    fun removeCombatant(id: String) {
-        val current = _state.value
-        val activeId = current.combatants.getOrNull(current.activeIndex)?.id
-        val remaining = current.combatants.filterNot { it.id == id }
-        // Removing anyone above the active combatant shifts the list left, so
-        // clamping the old index would pass the turn to the wrong creature.
-        val index = if (activeId == null) {
-            0
-        } else {
-            remaining.indexOfFirst { it.id == activeId }.takeIf { it >= 0 }
-                ?: current.activeIndex.coerceIn(0, (remaining.size - 1).coerceAtLeast(0))
-        }
-        publish(current.copy(combatants = remaining, activeIndex = index))
-    }
-
     fun updateHp(id: String, delta: Int) {
         publish(_state.value.copy(
             combatants = _state.value.combatants.map {
@@ -197,10 +182,6 @@ class CombatViewModel(
             }
         }
         return kept
-    }
-
-    fun clearEncounter() {
-        publish(CombatUiState())
     }
 
     fun loadEncounter(id: String) {

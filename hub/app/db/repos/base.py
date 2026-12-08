@@ -151,17 +151,6 @@ class Quest:
 
 
 @dataclass
-class Decision:
-    id: int
-    campaign_id: int
-    session_num: int
-    decision: str
-    context: str | None
-    consequences: list[str]
-    made_by: str | None
-
-
-@dataclass
 class Combatant:
     id: int
     campaign_id: int

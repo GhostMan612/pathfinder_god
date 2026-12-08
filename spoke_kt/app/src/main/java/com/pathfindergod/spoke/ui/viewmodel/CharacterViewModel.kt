@@ -180,8 +180,6 @@ class CharacterViewModel(
         }
     }
 
-    suspend fun localCount(): Int = repository.characterCount()
-
     fun selectCampaign(campaignId: Int) {
         if (campaignId < 1) return
         syncHubContext()
@@ -206,10 +204,6 @@ class CharacterViewModel(
         } else if (nextSelected != _state.value.selectedCampaignId) {
             _state.value = _state.value.copy(selectedCampaignId = nextSelected)
         }
-    }
-
-    fun refreshSelectedCampaignFromPrefs() {
-        syncHubContext()
     }
 
     fun loadHubCampaigns() {

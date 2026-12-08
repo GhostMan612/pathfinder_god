@@ -26,9 +26,6 @@ interface CharacterDao {
     @Query("DELETE FROM characters WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("SELECT COUNT(*) FROM characters")
-    suspend fun count(): Int
-
     @Query("SELECT * FROM characters WHERE uuid = :uuid")
     suspend fun getByUuid(uuid: String): CharacterEntity?
 

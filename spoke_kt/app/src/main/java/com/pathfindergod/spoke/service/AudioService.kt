@@ -264,10 +264,6 @@ class AudioService(context: Context) {
         buzz(HapticPattern.DAMAGE)
     }
 
-    fun playSfx(assetPath: String) {
-        emit(assetPath, 1f, 1f, game, 0L)
-    }
-
     fun buzz(pattern: HapticPattern) {
         if (released || !prefs.hapticsEnabled()) return
         val device = vibrator ?: return
