@@ -1,5 +1,7 @@
 <!-- As Above, So Below. As Within, So Without. The Future Dictates the Past and the Past is Always Present. -->
 # AGENTS.md — Pathfinder God
+> Read order before touching code: `soul.md` → `intent.md` → `memory.md` → `brain.md` (repo-root cognitive files, 4-file protocol).
+
 
 ## Project Structure
 ```
