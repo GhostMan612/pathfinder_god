@@ -19,3 +19,13 @@ Reference set handed over by Glenn, 7 Dec 2026. Written for SovereignStoryWeaver
 Packs that matter most here: Pack 1 (position-gated recall — the campaign-turn cursor already exists as `reserve_turn_num`; the gate itself does not), Pack 5 (entity state ledger — `Fact` has no `source_turn_num` today, so the ledger cannot answer "who is X as of turn N"), Pack 9 (grounding verifier — the abstention gate guards rules turns only; narration turns bypass it), Pack 3 (hybrid RRF — matches the hub's RRF k=60 exactly). The rules corpus has no spoiler dimension; the spoiler dimension lives only in campaign narrative.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/spoiler-safe-literary-rag-master-handbook-notes.md` (694 lines) on Phoenix's side.
+
+# Expressive Neural TTS, Realtime Voice & Barge-In Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 7 Dec 2026. Written for SovereignStoryWeaver (ebook/comic narration) and re-read for Pathfinder God — the narration seam already exists in the hub's solo loop. Keep in repo so any agent working the hub's /voice endpoints and the spoke's audio surface can read the same source.
+
+- `expressive_neural_tts_realtime_voice_barge_in_complete_10_pack_masterbook.pdf` — Expressive Neural TTS, Realtime Voice & Barge-In Complete 10-Pack Masterbook, all 10 packs, 11 pp (NarrationEngine Provider Abstraction; Prosody/Cadence/Emotion Tagging; Lookahead Prefetch & Gapless Queue; Realtime Voice WebSockets/WebRTC; VAD/AEC Hands-Free Barge-In; Media3/MediaSession/Lockscreen; Multi-Character Voice Casting; Audio-Text Sync & Word Highlighting; Offline Degradation/Retry/Resilience; Voice QA & Latency Benchmarks)
+
+Packs that matter most here: Pack 1 (provider abstraction — the solo loop already splits turns into speakable narration chunks; a stable `sentenceId` on those events unlocks streaming, prefetch, rewind-to-sentence, and highlighting at once), Pack 4 (realtime voice — the hub's STT → LLM → TTS three-hop pipeline is the pack's auditable shape; its hybrid-cascade note is the argument against any future voice-to-voice swap), Pack 5 (barge-in — the spoke has no voice at all today; hold-to-talk first, always-on VAD is a Glenn privacy decision). `/voice/speak` is synchronous whole-WAV via pyttsx3 today — no streaming, no word offsets, so word highlighting is blocked on that field and sentence-level interpolation is the honest v1 tier.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/expressive-neural-tts-master-handbook-notes.md` (855 lines) on Phoenix's side.
