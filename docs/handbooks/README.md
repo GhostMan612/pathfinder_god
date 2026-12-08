@@ -332,3 +332,11 @@ Delta track against the v1.1 section — the rest of the book is unchanged from 
 ### Notes
 
 `~/workspace/research_notes/typescript-mcp-servers-zod-schemas-master-handbook-notes.md` (v1.1 section).
+
+# Offline Backup, Restore, Encrypted Portability & Schema Migration Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 8 Dec 2026. Written for local-first apps with on-device SQLite stores and portable snapshots — which is exactly the Pathfinder God hub: campaign state, rules corpus, and FTS5 indexes all live in SQLite, and encrypted portability is the shape any campaign export/import takes. Keep in repo so any agent working the hub's persistence, backup, or migration seams can read the same source.
+
+- `offline_backup_restore_portability_complete_10_pack_masterbook.pdf` — Offline Backup, Restore, Encrypted Portability & Schema Migration Complete 10-Pack Masterbook, all 10 packs, 12 pp (Archive Format/Manifest/ZipSlip; SQLite Hot Backup VACUUM INTO; Encrypted Archives Argon2id AEAD; Android SAF Streaming Bundles; Atomic Staged Restore Rollback; Schema Versioned Restore Upcasters; Media Bundling Content Dedup; Android Auto Backup Rules; Golden RoundTrip Fuzz CI; Master Index Backup Gallery)
+
+Packs that matter most here: Pack 2 (VACUUM INTO hot backup — the hub's SQLite stores are WAL-mode and need a crash-safe snapshot path), Pack 3 (Argon2id + AES-256-GCM encrypted archives — the zero-knowledge shape for any campaign export that leaves the device), Pack 5 (atomic staged restore with rollback — restore must never half-apply over a live campaign), Pack 6 (versioned restore upcasters — the migration seam every schema change in `schema/user_state_v1.sql` and the hub's own migrations has to honour).
