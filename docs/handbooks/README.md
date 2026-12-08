@@ -295,3 +295,40 @@ Corrections: C9 — the book names the protocol version, 2026-07-28, verified re
 Decisions for Glenn: D1 hub Origin/Host 403 middleware + 403 test; D2 vault MCP 8790 guard (different repo); D3 vault header rename (different repo); D4 TCS 75-tool consolidation (different repo); D5 protocol-version migration 2024-11-05 → 2026-07-28; D6 retry budget (Glenn's 2 stands); D7 killpg adoption; D8 adopt Pack 5/6 as the written orchestration rules; D9 stage.js AbortSignal.timeout(); D10 golden-transcript replay CI.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/mcp-tool-bridges-multiagent-master-handbook-notes.md` (605 lines) on Phoenix's side.
+
+# Handbooks
+
+## TypeScript MCP Servers / Zod Schemas / Local Tool Bridges — 10-Pack Masterbook (v1.1 Patched)
+
+- **File:** `typescript_mcp_servers_zod_schemas_complete_masterbook_v1_1.pdf`
+- **Source:** Wave 5 Part 2 (6 Dec 2026) — v1.1 revision of set #57
+- **Status:** Draft PR — Glenn is sole merge authority
+
+### What this book is for this repo
+
+The Pathfinder hub is the HIGH port target for this book — it has a live DNS-rebinding hole: `/ask` and `/map/generate` take no credentials at all, with zero Origin/Host validation middleware anywhere in `hub/app/`. Pack 3 is the fix shape.
+
+**Correction — read this first:** the hub is **Python FastAPI, NOT TS/JS** (189 `.py`, 0 `.ts`; only `stage.js`/`face.js` are JS). There is NO TS MCP server anywhere in the program. This book is a **port target**, not a spec of existing TS code — **nothing in it pastes verbatim** into the hub. The fix is a FastAPI port of Pack 3's middleware, not a TypeScript import.
+
+### v1.1 verdicts
+
+- **C1 FIXED** — Pack 3's Origin check now parses the URL and compares hostname exactly (no more `startsWith` prefix bypass); exact-set Host check; localhost accepted.
+- **C6 FIXED** — the SDK pin is now `@^2.4.0` with CVE-2026-111770 named (the v2 rewrite reintroduced the cross-client leak; 2.3.0 refuses sharing).
+- **C7 FIXED** — the example header now defaults to `X-Vault-API-Key` (the vault's real header; the old `X-API-Key` example was wrong for the third time).
+- **N1 NEW — do not paste the v1.1 import line:** the v1.1 snippet imports `toNodeHandler` from `@modelcontextprotocol/server`; every source says `@modelcontextprotocol/node`. Never paste the v1.1 import line (D12).
+- **Still wrong:** C3 (Pack 1 `ping` example passes a raw shape as inputSchema), C4 (Pack 9 tests reference undefined variables), C5 (Pack 3 middleware IPv6 bug), C8 ("35×" is `.validate()`+compile on invalid input, never pin Zod 4.5), C9 (book never describes what 2026-07-28 changed on the wire).
+
+### Decisions
+
+- **D3** — hub DNS-rebinding fix via FastAPI port of Pack 3.
+- **D5** — `stage.js:320` `/map/generate` `AbortSignal.timeout()`.
+- **D11–D14** — see the notes (v1.1 section).
+- **D12** — never paste the v1.1 `toNodeHandler` import line (N1).
+
+### Lens
+
+Delta track against the v1.1 section — the rest of the book is unchanged from v1.0, and the v1.0 findings stand as filed.
+
+### Notes
+
+`~/workspace/research_notes/typescript-mcp-servers-zod-schemas-master-handbook-notes.md` (v1.1 section).
