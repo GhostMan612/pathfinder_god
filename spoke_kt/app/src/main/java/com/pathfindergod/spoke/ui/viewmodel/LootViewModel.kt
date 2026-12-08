@@ -75,11 +75,6 @@ class LootViewModel(
         }
     }
 
-    fun clearHoard() {
-        hoard.clear()
-        _state.value = LootState.Idle
-    }
-
     private fun parseItem(raw: Map<String, JsonElement>): LootItem? {
         val name = raw["name"]?.let(::renderText).orEmpty()
         if (name.isBlank()) return null

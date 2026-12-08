@@ -77,7 +77,6 @@ class CharacterRepositorySyncTest {
             return id
         }
         override suspend fun delete(id: Long) { characters.remove(id) }
-        override suspend fun count(): Int = characters.size
         override suspend fun getByUuid(uuid: String): CharacterEntity? =
             characters.values.firstOrNull { it.uuid == uuid }
         override suspend fun backfillUuidIfBlank(id: Long, uuid: String): Int {

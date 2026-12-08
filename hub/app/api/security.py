@@ -15,7 +15,7 @@ import logging
 import secrets
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import jwt
@@ -30,15 +30,8 @@ from app.config import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
-REFRESH_TOKEN_EXPIRE_DAYS = 7
 API_KEY_HEADER_NAME = "X-API-Key"
 AUTHORIZATION_HEADER = "Authorization"
-
-def generate_api_key() -> str:
-    """Generate a secure API key."""
-    return f"pfg_{secrets.token_urlsafe(32)}"
-
 
 def hash_api_key(api_key: str) -> str:
     """Hash an API key for storage."""
@@ -77,28 +70,6 @@ def _require_secret_key(settings: Settings) -> str:
     if len(key) < 32:
         raise RuntimeError("PFGOD_SECRET_KEY must be at least 32 characters")
     return key
-
-
-def create_access_token(
-    subject: str,
-    expires_delta: timedelta | None = None,
-    settings: Settings | None = None
-) -> str:
-    if settings is None:
-        settings = get_settings()
-
-    expire = datetime.now(UTC) + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode = {"sub": subject, "exp": expire, "type": "access"}
-    return jwt.encode(to_encode, _require_secret_key(settings), algorithm=ALGORITHM)
-
-
-def create_refresh_token(subject: str, settings: Settings | None = None) -> str:
-    if settings is None:
-        settings = get_settings()
-
-    expire = datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-    to_encode = {"sub": subject, "exp": expire, "type": "refresh"}
-    return jwt.encode(to_encode, _require_secret_key(settings), algorithm=ALGORITHM)
 
 
 def decode_token(token: str, settings: Settings | None = None) -> dict:
@@ -192,10 +163,9 @@ async def get_current_user(
     if api_key:
         # This used to be `if api_key.startswith("pfg_"): return ...`, so any
         # string beginning with pfg_ authenticated as a valid principal.
-        # hash_api_key and verify_api_key were dead code - never called anywhere -
-        # and /campaign/export proved it by returning a full campaign dump to
-        # X-API-Key: pfg_x. The hub binds 0.0.0.0:8000, so anything on the LAN
-        # could read and destroy the campaign.
+        # The hash check below replaced it; verify_api_key is live here and
+        # in the face/voice websocket auth paths, and /campaign/export is
+        # now gated by require_auth.
         expected = (settings.api_key_sha256 or "").strip()
         if not expected:
             raise HTTPException(
@@ -665,12 +635,9 @@ def create_error_response(
 
 
 __all__ = [
-    "generate_api_key",
     "hash_api_key",
     "verify_api_key",
     "websocket_authorized",
-    "create_access_token",
-    "create_refresh_token",
     "decode_token",
     "get_current_user",
     "require_auth",
