@@ -32,7 +32,7 @@ Files: `hub/tests/test_cli_version.py` (new; Genesis header per AGENTS.md rule 6
 - Chain-consistency check: `bash artifact-chain/evals/check-chain.sh artifact-chain` — R1–R4 all cited by T1–T3, every task cites an R ID. Run by the coordinator before the PR opens and re-run by the reviewer.
 - Golden fixtures (recorded with this turn): `check-chain.sh evals/fixtures/good` exits 0; `evals/fixtures/broken` exits 1 naming ORPHAN REQUIREMENT R5 and ORPHAN TASK T2.
 - Runtime/device/integration: none — no runtime behavior beyond process exit, no device leg. `test_health` needs the laptop-only rules DB and is out of scope for this change.
-- CI: `.github/workflows/chain-eval.yaml` is scoped to PRs targeting `council-chain-pilot` but its `paths` filter covers only `artifact-chain/evals/**` and the workflow itself, so this PR does not trigger it (verified by reading the workflow). `chain_check` by hand is the gate for this turn; the filter gap is logged as a proposed chain change for the learning pass, not fixed now (RSI baseline: change nothing).
+- CI: `.github/workflows/chain-eval.yaml` runs on this PR (it targets `council-chain-pilot` and this PR adds `artifact-chain/evals/metrics/` files, matching its paths filter) — verified live: run 47997324852, `chain-eval` job success on head `4d73c861`. `chain_check` by hand is also run and recorded. The remaining gap is narrower: a future PR touching only `spec/` + `plan/` + `intent/` would miss chain-eval; logged as a proposed chain change for the learning pass, not fixed now (RSI baseline: change nothing). (Corrected per stage-check finding F1.)
 
 ## Risks carried into the build
 

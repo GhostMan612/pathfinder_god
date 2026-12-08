@@ -40,7 +40,7 @@ Add a `--version` / `-v` flag to the `pathfinder-god` hub CLI that prints the hu
 ## Open questions
 
 1. **Version source: `app.__version__` or `importlib.metadata`?** `app/__init__.py` already defines `__version__ = "0.1.0"`, importable in the test environment without an install. Recommended default: `app.__version__` (see spec D1). Deferred only if the builder finds it unworkable — a duplicated literal is forbidden either way.
-2. **Does the chain-eval workflow run on this PR?** `.github/workflows/chain-eval.yaml` is scoped to PRs targeting `council-chain-pilot`, but its `paths` filter covers only `artifact-chain/evals/**` and the workflow itself — a PR adding `spec/` + `plan/` + hub code does not match. Default: `chain_check` is run by hand in the worktree and recorded; the workflow gap is logged as a proposed chain change for the learning pass, not fixed in this turn (baseline rule).
+2. **Does the chain-eval workflow run on this PR?** Yes — `.github/workflows/chain-eval.yaml` is scoped to PRs targeting `council-chain-pilot`, and this PR adds files under `artifact-chain/evals/metrics/`, which matches its `artifact-chain/evals/**` paths filter. Verified live: run 47997324852, `chain-eval` job, conclusion success on head `4d73c861` (8 Dec 2026). `chain_check` by hand is also run and recorded. The remaining gap is narrower than first written: a future PR touching *only* `spec/` + `plan/` + `intent/` (no `evals/**` files) would miss chain-eval. That gap is logged as a proposed chain change for the learning pass, not fixed in this turn (baseline rule). (Corrected 8 Dec 2026 per stage-check finding F1 — the first draft of this question wrongly claimed no CI runs.)
 
 ## Non-goals
 

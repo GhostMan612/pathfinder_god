@@ -16,7 +16,7 @@ CI first-pass, gate dwell.
 
 | PR | Opened | Rework rounds | First-review P0s | CI first-pass | Metrics file |
 |----|--------|---------------|------------------|---------------|--------------|
-| #111 | 2026-12-07 | in flight | in flight | n/a (no CI runs on PRs targeting `council-chain-pilot`; see metrics file) | `2026-12-07-pr111.md` |
+| #111 | 2026-12-07 | in flight | in flight | pass (chain-eval run 47997324852) | `2026-12-07-pr111.md` |
 | —  | —      | —             | —                | —             | —            |
 | —  | —      | —             | —                | —             | —            |
 

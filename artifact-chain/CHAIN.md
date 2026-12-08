@@ -14,7 +14,10 @@ Pilot: Sovereign Council chain in `pathfinder_god` (branch
 his explicit approval. PR #2 (solo campaign loop) stays draft until he
 says otherwise. Current step: TURN 1 IN FLIGHT (2026-12-07) — hello-version
 chain drafted (intent/spec/plan + D-0004–D-0007) in PR #111
-(`chain/turn1-hello-version` → `council-chain-pilot`, head `cc4d315`).
+(`chain/turn1-hello-version` → `council-chain-pilot`; head moves with
+each push — see the PR page, not a pinned SHA here). Stage-check
+findings filed 2026-12-07 (0 P0, 1 P1, 1 P2); the P1 fix is in this
+branch. Chain-eval green on the PR (run 47997324852).
 Awaiting Glenn's intent acceptance + spec approval; then OpenCode (laptop)
 builds in the same branch and Phoenix reviews. Two-full-turns bar: 0 of 2
 (turn 1 in flight). RSI baseline batch 1: 1 of 3. No rebase (D-0005); main
