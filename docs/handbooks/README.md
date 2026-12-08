@@ -49,3 +49,13 @@ Reference set handed over by Glenn, 7 Dec 2026. Written for SovereignStoryWeaver
 Packs that matter most here: Pack 1 (thin proxy — the shape for the hub holding cloud credentials server-side), Pack 7 (quota metering — the gateway already has the admission path and `X-RateLimit-*` headers; use SQLite/in-process counters, not Redis, for a single user), Pack 9 (failover/breakers — the brain-port version degrades the *next* turn to local Ollama instead of cutting a turn mid-stream). Gate first: `POST /ask` is unauthenticated today (keyless-local defaults) and must be closed before any cloud credential lands in the hub.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/metered-ai-proxy-master-handbook-notes.md` (705 lines) on Phoenix's side.
+
+# Jetpack Compose Cheat Sheets Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 7 Dec 2026. The spoke IS Jetpack Compose — `MainActivity.kt`, `PathfinderGodTheme`, `NavigationShell` — so this is the UI reference for every spoke surface. Keep in repo so any agent working the spoke can read the same source.
+
+- `jetpack_compose_complete_10_pack_masterbook.pdf` — Jetpack Compose Cheat Sheets Complete 10-Pack Masterbook, all 10 packs, 63 pp (UI & Screen Architecture; Canvas HUDs, Maps & Audio EQ; Motion, Gestures & AGSL Shaders; Architecture, StateFlow & Offline Data; Testing, ADB QA & Release Hardening; Material 3 Theming & Adaptive Layouts; AI, Voice & Hardware Visual Quick-Peek; Visual UI Wireframe Gallery; Full-Screen App Archetypes Gallery; Master Call-It-By-Name Index & Prompt-Builder)
+
+Packs that matter most here: Pack 4 (Architecture/StateFlow/offline data — the spoke's state shape), Pack 2 (Canvas HUDs, maps & audio EQ — the pit and map surfaces), Pack 3 (Motion/gestures/AGSL shaders — Filament pit and Compose canvas), Pack 5 (Testing/ADB QA — the spoke unit-test surface), Pack 6 (Material 3 theming/adaptive layouts). One adoption note: the book's `installSplashScreen()` pattern is a pattern to adopt — the spoke's `MainActivity.kt` does not call it today.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/jetpack-compose-master-handbook-notes.md` (416 lines, adopted 7 Dec 2026 from `~/workspace/knowledge/jetpack-compose-handbook-notes.md` and verified against the Drive PDF) on Phoenix's side.
