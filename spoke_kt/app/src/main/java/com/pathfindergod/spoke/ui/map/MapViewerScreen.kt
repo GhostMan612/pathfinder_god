@@ -9,6 +9,7 @@ import android.app.ActivityManager
 import android.content.Context
 import androidx.compose.animation.core.FloatExponentialDecaySpec
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -40,7 +41,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +64,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
 import com.pathfindergod.spoke.R
+import com.pathfindergod.spoke.data.network.MapFogPolygonDto
 import com.pathfindergod.spoke.data.network.MapSceneCodec
 import com.pathfindergod.spoke.service.ExportService
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,6 +83,7 @@ import com.pathfindergod.spoke.ui.theme.GoldAccent
 import com.pathfindergod.spoke.ui.theme.TextPrimary
 import com.pathfindergod.spoke.ui.theme.TextSecondary
 import com.pathfindergod.spoke.ui.viewmodel.MapViewModel
+import kotlin.math.minOf
 
 const val MIN_ZOOM = 0.5f
 const val MAX_ZOOM = 6f
@@ -325,6 +333,45 @@ private fun MapCanvas(
                 } else {
                     GodStatusText(text = stringResource(R.string.map_unresolved))
                 }
+                // Fog-of-war polygon overlay (clean-room, REA pass-1 §5.3).
+                // The flat map is a PNG drawn with ContentScale.Fit, so the
+                // fog rings are mapped through the same letterbox math, then
+                // the same pan/zoom graphicsLayer as the image. Even-odd
+                // fill leaves cut holes (revealed areas) transparent. A fog
+                // with no polygons draws nothing (density-only behavior).
+                val fogPolygons = scene?.fog?.polygons.orEmpty()
+                if (bitmap != null && scene != null && scene.grid.w > 0 && fogPolygons.isNotEmpty()) {
+                    val fog = scene.fog!!
+                    val fogColor = runCatching {
+                        Color(android.graphics.Color.parseColor(fog.color))
+                    }.getOrDefault(Color(0xFF0A0D14)).copy(alpha = 0.88f)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y,
+                            ),
+                    ) {
+                        val bmpW = bitmap.width.toFloat()
+                        val bmpH = bitmap.height.toFloat()
+                        val fit = minOf(size.width / bmpW, size.height / bmpH)
+                        val originX = (size.width - bmpW * fit) / 2f
+                        val originY = (size.height - bmpH * fit) / 2f
+                        val cellPx = bmpW * fit / scene.grid.w.toFloat()
+                        val path = fogOverlayPath(fogPolygons, originX, originY, cellPx)
+                        if (fog.filled) drawPath(path, fogColor, style = Fill)
+                        if (fog.strokeWidth > 0f) {
+                            drawPath(
+                                path,
+                                fogColor.copy(alpha = 1f),
+                                style = Stroke(width = fog.strokeWidth),
+                            )
+                        }
+                    }
+                }
             }
             }
         }
@@ -344,3 +391,34 @@ private fun MapCanvas(
 
 private fun zoomPercentAnnouncement(context: Context, scale: Float): String =
     context.getString(R.string.a11y_map_zoom, (scale * 100f).toInt())
+
+/** Build one even-odd path from fog polygons (outer rings + holes). */
+private fun fogOverlayPath(
+    polygons: List<MapFogPolygonDto>,
+    originX: Float,
+    originY: Float,
+    cellPx: Float,
+): Path = Path().apply {
+    fillType = PathFillType.EvenOdd
+    for (polygon in polygons) {
+        addRing(polygon.points, originX, originY, cellPx)
+        for (hole in polygon.holes) addRing(hole, originX, originY, cellPx)
+    }
+}
+
+private fun Path.addRing(
+    points: List<List<Float>>,
+    originX: Float,
+    originY: Float,
+    cellPx: Float,
+) {
+    if (points.size < 3) return
+    val first = points.first()
+    if (first.size < 2) return
+    moveTo(originX + first[0] * cellPx, originY + first[1] * cellPx)
+    for (point in points.drop(1)) {
+        if (point.size < 2) continue
+        lineTo(originX + point[0] * cellPx, originY + point[1] * cellPx)
+    }
+    close()
+}

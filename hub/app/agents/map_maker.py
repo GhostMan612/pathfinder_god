@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from app.agents.fog_of_war import FogPolygon, full_map_fog
 from app.agents.json_builder import generate_validated_json
 from app.config import get_settings
 from app.llm.ollama_client import OllamaClient
@@ -113,6 +114,13 @@ class MapZone:
 class MapFog:
     color: str
     density: float
+    # Owlbear SDK (MIT) fog-settings vocabulary: strokeWidth / filled.
+    stroke_width: float = 1.0
+    filled: bool = True
+    # Polygon-mask fog (clean-room, REA pass-1 §5.3): empty means the old
+    # density-only behavior — the whole map is fogged at `density` with no
+    # geometry. When polygons are present they are the fog.
+    polygons: list[FogPolygon] = field(default_factory=list)
 
 
 @dataclass
@@ -707,7 +715,15 @@ class MapMakerAgent:
                     required_pts.add((tok.x, tok.y))
             connected = required_pts.issubset(reachable)
 
-        fog = MapFog(color="#0a0d14", density=0.02) if layout.rooms else None
+        fog = (
+            MapFog(
+                color="#0a0d14",
+                density=0.02,
+                polygons=full_map_fog(layout.width, layout.height).polygons,
+            )
+            if layout.rooms
+            else None
+        )
         return MapScene(
             grid=MapGrid(w=layout.width, h=layout.height, tile_m=1.0),
             heightmap=heightmap,
