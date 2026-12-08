@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Layer 1 (HuntingDog P6 template): launcher window background. A parchment
+     field with the existing seal centred, drawn instantly on cold start (all
+     API levels) before any code runs. Never a plain white/black screen. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="#1E1B18" />
+    <item
+        android:drawable="@drawable/splash_seal"
+        android:gravity="center"
+        android:width="96dp"
+        android:height="96dp" />
+</layer-list>

@@ -4,8 +4,23 @@
         <item name="android:windowBackground">#1E1B18</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- API 31+: the platform reads the android:-prefixed splash attrs from
+         the launcher theme; the compat (unprefixed) attrs keep the pre-31
+         backport working from the same theme. The platform splash attrs used
+         to live on Theme.PathfinderGod above; they moved here because the
+         activity now launches under this theme. -->
+    <style name="Theme.PathfinderGod.Splash" parent="Theme.SplashScreen">
+        <item name="android:windowBackground">@drawable/splash_background</item>
         <item name="android:windowSplashScreenBackground">#1E1B18</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_seal_animated</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#1E1B18</item>
+        <item name="android:windowSplashScreenAnimationDuration">1000</item>
+        <item name="windowSplashScreenBackground">#1E1B18</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_seal_animated</item>
+        <item name="windowSplashScreenIconBackgroundColor">#1E1B18</item>
+        <item name="windowSplashScreenAnimationDuration">1000</item>
+        <item name="postSplashScreenTheme">@style/Theme.PathfinderGod</item>
     </style>
 </resources>

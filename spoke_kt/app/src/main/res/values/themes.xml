@@ -5,4 +5,18 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- Launcher / splash theme, layers 1 + 2 (HuntingDog P6 template).
+         Applied to MainActivity in the manifest. The compat splash library
+         shows this theme's background + animated icon on pre-31 devices and
+         swaps the activity theme to Theme.PathfinderGod via
+         postSplashScreenTheme once the system splash dismisses. -->
+    <style name="Theme.PathfinderGod.Splash" parent="Theme.SplashScreen">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="windowSplashScreenBackground">#1E1B18</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_seal_animated</item>
+        <item name="windowSplashScreenIconBackgroundColor">#1E1B18</item>
+        <item name="windowSplashScreenAnimationDuration">1000</item>
+        <item name="postSplashScreenTheme">@style/Theme.PathfinderGod</item>
+    </style>
 </resources>

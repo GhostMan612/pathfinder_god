@@ -33,6 +33,7 @@
         android:largeHeap="true">
         <activity
             android:name="com.pathfindergod.spoke.MainActivity"
+            android:theme="@style/Theme.PathfinderGod.Splash"
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
