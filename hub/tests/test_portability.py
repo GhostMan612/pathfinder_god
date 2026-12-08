@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import tempfile
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -656,3 +658,315 @@ async def test_campaign_db_routes(authenticated_client, tmp_path: Path) -> None:
     )
     assert char_import.status_code == 200, char_import.text
     assert char_import.json()["name"] == "SAMPLE HERO"
+
+
+# ---------------------------------------------------------------------------
+# OD-E — export contract tests / golden fixture (audit #22 companion audit
+# #21, OD-m10..m13). OD-A (full 15-table JSON export) and OD-D (404 on
+# unknown campaign, 503 on unserializable rows) already landed on main
+# with the round-trip test above, so the golden contract below pins the
+# COMPLETE shape, not the old lossy one. The golden fixture is asserted
+# in-test (key set + row counts + pinned values) rather than as a
+# committed payload file: a committed export document would have to be
+# hand-authored without running the code, and a mismatch would fail CI
+# for the wrong reason. If a file artifact is wanted later, generate it
+# from a passing run and commit the output verbatim.
+# ---------------------------------------------------------------------------
+
+#: The complete JSON export contract (OD-m10): 10 original keys + the six
+#: OD-A tables + the two envelope keys. Any future table added to the
+#: export must update this set deliberately — a silent key change fails.
+GOLDEN_JSON_KEYS = {
+    "campaign",
+    "party",
+    "npcs",
+    "locations",
+    "items",
+    "quests",
+    "sessions",
+    "party_members",
+    "notes",
+    "decisions",
+    "encounters",
+    "campaign_events",
+    "location_edges",
+    "combatants",
+    "campaign_turns",
+    "solo_state",
+    "exported_at",
+    "version",
+}
+
+#: Row counts the fixed seed below must produce in the JSON export.
+#: Mirrors the round-trip test's seed plus one turn and a combat-phase
+#: solo state.
+GOLDEN_JSON_COUNTS = {
+    "party": 1,
+    "npcs": 1,
+    "locations": 2,
+    "items": 1,
+    "quests": 1,
+    "sessions": 1,
+    "party_members": 1,
+    "notes": 1,
+    "decisions": 1,
+    "encounters": 1,
+    "campaign_events": 3,
+    "location_edges": 1,
+    "combatants": 1,
+    "campaign_turns": 1,
+    "solo_state": 1,
+}
+
+#: Row counts the same seed must produce in the standalone .db export
+#: (campaign_id remapped to 1). The three homebrew tables and the FTS5
+#: shadow tables are asserted by presence only where noted: the seed
+#: never touches homebrew, and the shadow-table set is a SQLite FTS5
+#: internal.
+GOLDEN_DB_COUNTS = {
+    "campaigns": 1,
+    "sessions": 1,
+    "npcs": 1,
+    "locations": 2,
+    "items": 1,
+    "quests": 1,
+    "player_decisions": 1,
+    "party_members": 1,
+    "session_notes": 1,
+    "combatants": 1,
+    "campaign_turns": 1,
+    "solo_state": 1,
+    "encounters": 1,
+    "location_edges": 1,
+    "campaign_events": 3,
+    "homebrew_entities": 0,
+    "homebrew_traits": 0,
+    "campaign_rule_overrides": 0,
+}
+
+
+def _seed_golden_campaign(repo: CampaignRepository) -> dict:
+    """The golden seed: _seed_campaign plus one turn and a combat-phase
+    solo state, exactly as the JSON round-trip test builds it."""
+    seeded = _seed_campaign(repo, "GOLDEN CAMPAIGN")
+    repo.record_turn(
+        seeded["campaign"].id,
+        3,
+        "SAMPLE HERO",
+        "attacks",
+        "The hero swings at the goblin.",
+        outcome={"hit": True},
+        dice=[{"sides": 20, "result": 17}],
+    )
+    repo.update_solo_state(
+        seeded["campaign"].id,
+        phase="combat",
+        round_num=2,
+        active_combatant_id=seeded["hero"],
+        turn_order=[seeded["hero"]],
+        world_tick=7,
+    )
+    # The seed's add_session_note appends to sessions.raw_log, NOT to the
+    # session_notes table (sessions_repo.add_session_note) — so the golden
+    # seed needs one real session_notes row, or the notes export path
+    # carries nothing and the golden counts would pin an empty table.
+    repo.insert_session_notes(
+        seeded["campaign"].id, [(1, "gm", "SAMPLE SESSION NOTE")]
+    )
+    return seeded
+
+
+@pytest.mark.asyncio
+async def test_json_export_golden_keyset_and_counts(authenticated_client) -> None:
+    """OD-m10: the JSON export carries the complete 15-table contract —
+    the key set and the per-table row counts for the fixed golden seed.
+    A regression that drops a table (the OD-M1 six-table loss) fails here
+    before it can reach a restore."""
+    from app.api.deps import get_repo
+
+    get_repo.cache_clear()
+    repo = get_repo()
+    seeded = _seed_golden_campaign(repo)
+
+    response = authenticated_client.get(
+        f"/campaign/export?campaign_id={seeded['campaign'].id}"
+    )
+    assert response.status_code == 200, response.text
+    exported = response.json()
+    assert set(exported.keys()) == GOLDEN_JSON_KEYS
+    assert exported["version"] == "1.0"
+    # exported_at is a stamp, not data: it must parse, and its value is
+    # covered by the determinism test, not pinned here.
+    datetime.fromisoformat(exported["exported_at"])
+    for key, count in GOLDEN_JSON_COUNTS.items():
+        assert len(exported[key]) == count, key
+    # Pinned values, not just counts: the encounter, the turn, and the
+    # solo state must be the seeded ones.
+    assert exported["encounters"][0]["summary"] == "SAMPLE DOOR"
+    assert exported["campaign_turns"][0]["turn_num"] == 3
+    assert exported["campaign_turns"][0]["actor"] == "SAMPLE HERO"
+    assert exported["solo_state"][0]["phase"] == "combat"
+    assert exported["solo_state"][0]["world_tick"] == 7
+
+
+@pytest.mark.asyncio
+async def test_json_export_deterministic(authenticated_client) -> None:
+    """OD-m11: exporting the same campaign twice yields byte-identical
+    JSON once the `exported_at` stamp is scrubbed. Two exports that
+    disagree mean an unstable ORDER BY (or a clock leak) somewhere in
+    the export path."""
+    from app.api.deps import get_repo
+
+    get_repo.cache_clear()
+    repo = get_repo()
+    seeded = _seed_golden_campaign(repo)
+
+    url = f"/campaign/export?campaign_id={seeded['campaign'].id}"
+    first = authenticated_client.get(url)
+    second = authenticated_client.get(url)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    first_json = first.json()
+    second_json = second.json()
+    for payload in (first_json, second_json):
+        # Both stamps must parse — scrubbing a garbage stamp would hide
+        # a real defect.
+        datetime.fromisoformat(payload.pop("exported_at"))
+    assert first_json == second_json
+
+
+def test_export_db_golden_manifest(tmp_path: Path) -> None:
+    """OD-m10 (.db half): the standalone export contains every required
+    table plus meta/session_embeddings/homebrew/FTS, passes
+    integrity_check, and carries the golden row counts with the campaign
+    remapped to id 1. The six-table loss would fail here as well as in
+    the JSON golden test."""
+    repo = CampaignRepository(str(tmp_path / "campaign.db"))
+    seeded = _seed_golden_campaign(repo)
+    payload = export_campaign_db(repo, seeded["campaign"].id)
+    assert payload.startswith(b"SQLite format 3")
+    path = tmp_path / "golden_export.db"
+    path.write_bytes(payload)
+
+    with closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
+        }
+        expected_tables = {
+            "campaigns",
+            "sessions",
+            "npcs",
+            "locations",
+            "items",
+            "quests",
+            "player_decisions",
+            "party_members",
+            "session_notes",
+            "combatants",
+            "campaign_turns",
+            "solo_state",
+            "encounters",
+            "location_edges",
+            "campaign_events",
+        } | {
+            "meta",
+            "session_embeddings",
+            "homebrew_entities",
+            "homebrew_traits",
+            "campaign_rule_overrides",
+            "sessions_fts",
+        }
+        assert expected_tables <= tables, expected_tables - tables
+        meta = {
+            r["key"]: r["value"]
+            for r in conn.execute("SELECT key, value FROM meta").fetchall()
+        }
+        assert meta["schema_version"] == "1"
+        assert meta["exported_from"] == "GOLDEN CAMPAIGN"
+        assert meta["source_campaign_id"] == str(seeded["campaign"].id)
+        datetime.fromisoformat(meta["exported_at"])
+        assert conn.execute("SELECT id FROM campaigns").fetchone()[0] == 1
+        for table, count in GOLDEN_DB_COUNTS.items():
+            # No WHERE clause: the standalone file is built fresh and
+            # every copied row is remapped to campaign_id 1, so a bare
+            # count is the whole table. (The homebrew tables are empty
+            # by construction — the export copies CAMPAIGN_TABLES only —
+            # and may not even carry campaign_id.)
+            got = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            assert got == count, table
+
+
+@pytest.mark.asyncio
+async def test_export_routes_auth_and_missing(authenticated_client, client) -> None:
+    """OD-m12: export routes enforce auth and 404 on unknown campaigns.
+    Keyless /export and /export-db are 401 (missing key; a wrong key is
+    403 — see app/api/security.py). /export-db on a missing campaign is
+    404 like /export (PortabilityError -> 404); /export and /backup 404s
+    are already covered by test_export_and_backup_missing_campaign_404.
+    The corrupt-live-DB half of OD-m12 is deliberately NOT pinned here:
+    a corrupt live DB raises sqlite3.DatabaseError out of the handler
+    (500), and pinning 500 as a contract would bless the wrong behaviour
+    — that needs a handler decision first, not a test."""
+    from app.api.deps import get_repo
+
+    get_repo.cache_clear()
+    repo = get_repo()
+    assert not repo.campaign_exists(424242)
+
+    keyless_export = client.get("/campaign/export?campaign_id=1")
+    assert keyless_export.status_code == 401, keyless_export.text
+    keyless_db = client.get("/campaign/export-db?campaign_id=1")
+    assert keyless_db.status_code == 401, keyless_db.text
+
+    missing_db = authenticated_client.get("/campaign/export-db?campaign_id=424242")
+    assert missing_db.status_code == 404, missing_db.text
+    assert missing_db.json()["detail"] == "no campaign 424242"
+
+
+def test_export_campaign_db_mid_export_failure_cleans_temp_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """OD-m13: a failure mid-export leaves no temp file behind. The
+    export builds the standalone DB in a NamedTemporaryFile and deletes
+    it on exception (portability.export_campaign_db); this test forces
+    the failure on the third row insert and asserts the recorded temp
+    path is gone. The HTTP /export and /export-db responses are
+    in-memory bytes, so the user-visible atomicity risk is low — the
+    gap is the untested temp-file cleanup, hence a cleanup assertion
+    rather than a partial-payload one."""
+    from app.db import portability
+
+    repo = CampaignRepository(str(tmp_path / "campaign.db"))
+    seeded = _seed_campaign(repo, "TEMP CLEANUP CAMPAIGN")
+
+    created: list[str] = []
+    real_ntf = tempfile.NamedTemporaryFile
+
+    def recording_ntf(*args, **kwargs):
+        handle = real_ntf(*args, **kwargs)
+        created.append(handle.name)
+        return handle
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", recording_ntf)
+    calls = {"n": 0}
+    real_insert = portability._insert_row
+
+    def flaky_insert(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            raise RuntimeError("simulated mid-export failure")
+        return real_insert(*args, **kwargs)
+
+    monkeypatch.setattr(portability, "_insert_row", flaky_insert)
+    created.clear()
+
+    with pytest.raises(RuntimeError, match="simulated mid-export failure"):
+        export_campaign_db(repo, seeded["campaign"].id)
+    assert calls["n"] >= 3, "the failure never fired mid-export"
+    assert created, "no temp file was created during the export"
+    assert all(not Path(p).exists() for p in created), created
