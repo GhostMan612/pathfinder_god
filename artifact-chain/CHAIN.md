@@ -12,11 +12,13 @@ Pilot: Sovereign Council chain in `pathfinder_god` (branch
 (Phoenix, reviewer/gatekeeper) and OpenCode on Glenn's laptop
 (builder). Glenn is the only merge authority; nothing merges without
 his explicit approval. PR #2 (solo campaign loop) stays draft until he
-says otherwise. Current step: pilot install — chain scaffold,
-`sovereign-chain` MCP server, and laptop watcher in place; first live
-turn not yet run. Next: a real change goes through the loop
-(intent → spec → plan → build → review → present) and the decision
-log records it. See `PILOT.md` for the loop in plain words and
+says otherwise. Current step: TURN 1 IN FLIGHT (2026-12-07) — hello-version
+chain drafted (intent/spec/plan + D-0004–D-0007) in PR #111
+(`chain/turn1-hello-version` → `council-chain-pilot`, head `cc4d315`).
+Awaiting Glenn's intent acceptance + spec approval; then OpenCode (laptop)
+builds in the same branch and Phoenix reviews. Two-full-turns bar: 0 of 2
+(turn 1 in flight). RSI baseline batch 1: 1 of 3. No rebase (D-0005); main
+untouched. See `PILOT.md` for the loop in plain words and
 `../COUNCIL.md` for the roles and gate rules.
 
 ## Stages
