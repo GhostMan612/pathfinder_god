@@ -86,19 +86,24 @@ function draw2d(scene) {
     );
   }
 
-  for (const token of (scene.tokens || [])) {
-    const cx = ox + token.x * cell + cell / 2;
-    const cy = oy + token.y * cell + cell / 2;
-    ctx.beginPath();
-    ctx.fillStyle = tokenColor(token);
-    ctx.arc(cx, cy, Math.max(3, cell * 0.32), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0b0d12';
-    ctx.font = `${Math.max(7, Math.floor(cell * 0.34))}px ui-sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText((token.name || '?').slice(0, 2).toUpperCase(), cx, cy);
+  // Layer order (REA pass-1 §5.1c; Owlbear SDK Layer vocabulary, PF2e
+  // subset): MAP < GRID < DRAWING < PROP < CHARACTER < RULER < FOG. Props
+  // and tokens share one draw pass sorted by layer, so a CHARACTER token
+  // always paints over a PROP under it. Fog is drawn last, after this
+  // pass (see drawFog) — never move the ruler pass after the fog call.
+  const layered = [];
+  for (const prop of (scene.props || [])) {
+    layered.push({ layer: prop.layer || 'PROP', draw: () => drawProp2d(ctx, prop, ox, oy, cell) });
   }
+  for (const token of (scene.tokens || [])) {
+    layered.push({ layer: token.layer || 'CHARACTER', draw: () => drawToken2d(ctx, token, ox, oy, cell) });
+  }
+  layered.sort((a, b) => layerRank(a.layer) - layerRank(b.layer));
+  for (const item of layered) item.draw();
+
+  // Rulers (REA pass-1 §5.6b; Owlbear SDK Ruler vocabulary): line + distance
+  // label, drawn after tokens and before the fog overlay.
+  drawRulers(ctx, scene, ox, oy, cell);
 
   // Fog of war: polygon mask with holes (clean-room, REA pass-1 §5.3).
   // Drawn last so unrevealed tokens sit under the fog; the even-odd fill
@@ -109,6 +114,115 @@ function draw2d(scene) {
   ctx.strokeStyle = '#2a3142';
   ctx.lineWidth = 1;
   ctx.strokeRect(ox, oy, cell * gw, cell * gh);
+}
+
+const LAYER_ORDER = { MAP: 0, GRID: 1, DRAWING: 2, PROP: 3, CHARACTER: 4, RULER: 5, FOG: 6 };
+function layerRank(layer) {
+  const rank = LAYER_ORDER[String(layer || '').toUpperCase()];
+  return rank === undefined ? 3 : rank;
+}
+
+function drawProp2d(ctx, prop, ox, oy, cell) {
+  const cx = ox + prop.x * cell + cell / 2;
+  const cy = oy + prop.y * cell + cell / 2;
+  const half = Math.max(3, cell * 0.3);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(((Number(prop.rot) || 0) * Math.PI) / 180);
+  ctx.fillStyle = '#8d6e63';
+  ctx.fillRect(-half, -half, half * 2, half * 2);
+  ctx.strokeStyle = '#d4af37';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(-half, -half, half * 2, half * 2);
+  ctx.restore();
+  ctx.fillStyle = '#0b0d12';
+  ctx.font = `${Math.max(7, Math.floor(cell * 0.3))}px ui-sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((prop.type || '?').slice(0, 1).toUpperCase(), cx, cy);
+}
+
+function drawToken2d(ctx, token, ox, oy, cell) {
+  const cx = ox + token.x * cell + cell / 2;
+  const cy = oy + token.y * cell + cell / 2;
+  ctx.beginPath();
+  ctx.fillStyle = tokenColor(token);
+  ctx.arc(cx, cy, Math.max(3, cell * 0.32), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0b0d12';
+  ctx.font = `${Math.max(7, Math.floor(cell * 0.34))}px ui-sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((token.name || '?').slice(0, 2).toUpperCase(), cx, cy);
+  // Rotation tick: token.rotation is degrees clockwise, 0 = facing up.
+  const rot = Number(token.rotation);
+  if (Number.isFinite(rot) && rot !== 0) {
+    const angle = (rot * Math.PI) / 180;
+    const r = Math.max(3, cell * 0.32);
+    ctx.strokeStyle = '#0b0d12';
+    ctx.lineWidth = Math.max(1, cell * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(angle) * r, cy - Math.cos(angle) * r);
+    ctx.stroke();
+  }
+}
+
+// Distance math mirrors hub/app/agents/map_maker.py distance_cells.
+function rulerDistanceCells(ruler, grid) {
+  const dx = Math.abs((ruler.end?.x ?? 0) - (ruler.start?.x ?? 0));
+  const dy = Math.abs((ruler.end?.y ?? 0) - (ruler.start?.y ?? 0));
+  const measurement = String(ruler.measurement || grid?.measurement || 'alternating').toLowerCase();
+  if (measurement === 'chebyshev') return Math.max(dx, dy);
+  if (measurement === 'manhattan') return dx + dy;
+  if (measurement === 'euclidean') return Math.hypot(dx, dy);
+  const straight = Math.max(dx, dy) - Math.min(dx, dy);
+  const diagonals = Math.min(dx, dy);
+  return straight + Math.floor(diagonals / 2) * 3 + (diagonals % 2);
+}
+
+function drawRulers(ctx, scene, ox, oy, cell) {
+  const rulers = Array.isArray(scene.rulers) ? scene.rulers : [];
+  if (!rulers.length) return;
+  const scale = parseFloat(String(scene.grid?.scale || '5ft')) || 5;
+  for (const ruler of rulers) {
+    const x0 = ox + (Number(ruler.start?.x ?? 0) + 0.5) * cell;
+    const y0 = oy + (Number(ruler.start?.y ?? 0) + 0.5) * cell;
+    const x1 = ox + (Number(ruler.end?.x ?? 0) + 0.5) * cell;
+    const y1 = oy + (Number(ruler.end?.y ?? 0) + 0.5) * cell;
+    ctx.save();
+    ctx.strokeStyle = '#ffd54f';
+    ctx.lineWidth = Math.max(1.5, cell * 0.06);
+    if (String(ruler.style || 'FILLED').toUpperCase() === 'DASHED') {
+      ctx.setLineDash([Math.max(4, cell * 0.25), Math.max(3, cell * 0.15)]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffd54f';
+    ctx.beginPath();
+    ctx.arc(x0, y0, Math.max(2, cell * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x1, y1, Math.max(2, cell * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+    const cells = rulerDistanceCells(ruler, scene.grid);
+    const feet = cells * scale;
+    const fmt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+    const label = `${fmt(feet)} ft (${fmt(cells)} cells)`;
+    ctx.font = `${Math.max(9, Math.floor(cell * 0.32))}px ui-sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const lx = (x0 + x1) / 2;
+    const ly = (y0 + y1) / 2 - 3;
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillText(label, lx + 1, ly + 1);
+    ctx.fillStyle = '#ffd54f';
+    ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
 }
 
 function drawFog(ctx, scene, ox, oy, cell) {
