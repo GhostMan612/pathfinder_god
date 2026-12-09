@@ -14,15 +14,17 @@ call and no second map path.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from typing import Any
 
 from app.agents.map_maker import MapLayout, MapMakerAgent, MapRoom
+from app.agents.scene_sync import diff_scenes
 
 logger = logging.getLogger(__name__)
 
 
-def _scene_from_state(state: dict | None) -> dict | None:
+def scene_from_state(state: dict | None) -> dict | None:
     """Return the scene stored on an encounter state, if any."""
     if not isinstance(state, dict):
         return None
@@ -48,14 +50,14 @@ def stage_scene_for_location(
     # encounters (list_encounters caps at 200).
     active = repo.get_active_encounter(campaign_id)
     if active is not None and active.location_id == location_id:
-        scene = _scene_from_state(active.state)
+        scene = scene_from_state(active.state)
         if scene is not None:
             return scene
 
     for encounter in repo.list_encounters(campaign_id, limit=200):
         if encounter.location_id != location_id:
             continue
-        scene = _scene_from_state(encounter.state)
+        scene = scene_from_state(encounter.state)
         if scene is not None:
             return scene
 
@@ -127,3 +129,53 @@ def stage_event(encounter: Any, scene: dict) -> dict:
         "kind": encounter.kind,
         "scene": scene,
     }
+
+
+def stage_patch_event(
+    encounter: Any, before: dict, after: dict
+) -> dict | None:
+    """Build a ``scene.patch`` frame for the diff from ``before`` to ``after``.
+
+    Returns ``None`` when the scenes are identical (nothing to send).
+    The frame carries only the changed keys — the immer ``produceWithPatches``
+    shape from REA pass-1 §5.4c, as ``ScenePatch`` wire dicts (see
+    ``app.agents.scene_sync``). The client applies the patches to the scene
+    it already holds; a client with no scene (or a different encounter)
+    ignores the frame and fetches the full scene instead.
+    """
+    patches = diff_scenes(before, after)
+    if not patches:
+        return None
+    return {
+        "type": "scene.patch",
+        "encounter_id": encounter.id,
+        "kind": encounter.kind,
+        "patches": [p.to_dict() for p in patches],
+    }
+
+
+def stage_update_event(
+    encounter: Any, before: dict | None, after: dict
+) -> dict:
+    """Build the stage frame for a scene that may only partly have changed.
+
+    When ``before`` is a scene the client plausibly already holds and the
+    diff is non-empty and smaller than re-sending the whole scene, the
+    frame is a ``scene.patch``; otherwise it is the full ``encounter_stage``
+    snapshot — first activation, no previous scene, an empty diff, or a
+    diff as large as the scene itself all fall back to the snapshot, so
+    today's behavior is preserved exactly on every path that has no
+    before-scene to diff against.
+    """
+    if before is not None:
+        patch = stage_patch_event(encounter, before, after)
+        if patch is not None:
+            patch_bytes = len(
+                json.dumps(patch["patches"], ensure_ascii=False).encode("utf-8")
+            )
+            scene_bytes = len(
+                json.dumps(after, ensure_ascii=False).encode("utf-8")
+            )
+            if patch_bytes < scene_bytes:
+                return patch
+    return stage_event(encounter, after)

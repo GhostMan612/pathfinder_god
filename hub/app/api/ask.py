@@ -94,7 +94,7 @@ async def ask_endpoint(
 # ──────────────────────────────────────────────────────────────
 
 class StreamEvent(BaseModel):
-    type: str  # start | chunk | encounter_stage | end | error | processor_state | resume_error
+    type: str  # start | chunk | encounter_stage | scene.patch | end | error | processor_state | resume_error
     backend: str | None = None
     mode: str | None = None
     edition: str | None = None
@@ -104,11 +104,38 @@ class StreamEvent(BaseModel):
     encounter_id: int | None = None
     kind: str | None = None
     scene: dict | None = None
+    # scene.patch frames only: the changed keys (ScenePatch wire dicts);
+    # the full scene is never repeated on a patch frame.
+    patches: list[dict] | None = None
     schema_version: int | None = None
     resume_token: str | None = None
     resume_kind: str | None = None
     payload: dict[str, Any] | None = None
     code: str | None = None
+
+
+def _stage_stream_event(stage: dict) -> StreamEvent:
+    """Build the /stream frame for a stage event dict.
+
+    A ``scene.patch`` frame (``app.agents.encounter_stage.stage_patch_event``)
+    forwards its patches and never repeats the full scene; every other stage
+    frame is the existing full ``encounter_stage`` snapshot, unchanged.
+    Unknown stage types fall back to the snapshot shape so a future frame
+    kind cannot silently drop the scene.
+    """
+    if stage.get("type") == "scene.patch":
+        return StreamEvent(
+            type="scene.patch",
+            encounter_id=stage.get("encounter_id"),
+            kind=stage.get("kind"),
+            patches=stage.get("patches"),
+        )
+    return StreamEvent(
+        type="encounter_stage",
+        encounter_id=stage.get("encounter_id"),
+        kind=stage.get("kind"),
+        scene=stage.get("scene"),
+    )
 
 
 class SoloTurnStreamRequest(BaseModel):
@@ -267,28 +294,14 @@ async def stream_endpoint(
         ):
             stage = orchestrator.take_stage_event()
             if stage is not None:
-                await websocket.send_json(
-                    StreamEvent(
-                        type="encounter_stage",
-                        encounter_id=stage.get("encounter_id"),
-                        kind=stage.get("kind"),
-                        scene=stage.get("scene"),
-                    ).model_dump()
-                )
+                await websocket.send_json(_stage_stream_event(stage).model_dump())
             await websocket.send_json(
                 StreamEvent(type="chunk", text=chunk, backend=backend).model_dump()
             )
 
         stage = orchestrator.take_stage_event()
         if stage is not None:
-            await websocket.send_json(
-                StreamEvent(
-                    type="encounter_stage",
-                    encounter_id=stage.get("encounter_id"),
-                    kind=stage.get("kind"),
-                    scene=stage.get("scene"),
-                ).model_dump()
-            )
+            await websocket.send_json(_stage_stream_event(stage).model_dump())
 
         # Citations come from the rows stream() already retrieved. This used to call
         # get_sources(), re-running the identical FTS5 query a second time per

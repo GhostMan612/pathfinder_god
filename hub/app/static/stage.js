@@ -4,6 +4,7 @@
 // ============================================================
 // Minimal encounter-stage island. Three.js is pinned at 0.170.0 (jsDelivr).
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { MessageBus, applyScenePatch } from './message_bus.js';
 
 const THREE_VERSION = '0.170.0';
 const mount = document.getElementById('three-mount');
@@ -18,10 +19,41 @@ if (requestedCampaignId && Number.isSafeInteger(requestedNumber) &&
 }
 
 let sceneData = null;
+let sceneEncounterId = null;
 let ws = null;
 let renderer = null;
 let threeScene = null;
 let camera = null;
+
+// MessageBus (REA pass-1 §5.4a; Owlbear SDK MessageBus protocol, ported —
+// see message_bus.js). The stage page is a top-level page, not an embedded
+// panel, so no host handshake arrives and the bus stays dormant
+// (ready === false) until a plugin host embeds it. It is still the local
+// event hub for scene updates: both the WebSocket frames below and (later)
+// plugin postMessages dispatch through it, so handlers register once.
+const bus = new MessageBus(window.location.origin);
+bus.on('scene.full', (data) => {
+  if (data && data.scene) setScene(data.scene, data.encounter_id ?? null);
+});
+bus.on('scene.patch', (data) => {
+  if (!data || !Array.isArray(data.patches)) return;
+  if (!sceneData || (data.encounter_id ?? null) !== sceneEncounterId) {
+    // A patch is only meaningful against the scene it was diffed from.
+    // Never apply one blindly: the client either holds no scene or a
+    // different encounter's, so keep the last good scene and say so.
+    setStatus('Scene update arrived before the scene — use Fetch current scene.');
+    log('Ignored scene.patch: no matching scene held.');
+    return;
+  }
+  try {
+    const next = applyScenePatch(sceneData, data.patches);
+    setScene(next, sceneEncounterId);
+    log(`Applied ${data.patches.length} scene patch(es).`);
+  } catch (err) {
+    setStatus('Scene patch failed — use Fetch current scene.');
+    log(`scene.patch rejected: ${err.message}`);
+  }
+});
 
 function campaignId() {
   const n = Number(document.getElementById('campaign-id').value || 1);
@@ -408,8 +440,9 @@ function renderStage3d(scene) {
   renderer.render(threeScene, camera);
 }
 
-function setScene(scene) {
+function setScene(scene, encounterId = null) {
   sceneData = scene;
+  sceneEncounterId = encounterId;
   draw2d(scene);
   renderStage3d(scene);
   setStatus(
@@ -445,7 +478,9 @@ function connectStage() {
     let data;
     try { data = JSON.parse(event.data); } catch (_) { return; }
     if (data.type === 'encounter_stage' && data.scene) {
-      setScene(data.scene);
+      bus.emit('scene.full', { scene: data.scene, encounter_id: data.encounter_id ?? null });
+    } else if (data.type === 'scene.patch' && Array.isArray(data.patches)) {
+      bus.emit('scene.patch', { patches: data.patches, encounter_id: data.encounter_id ?? null });
     } else if (data.type === 'chunk' && data.text) {
       log(data.text);
     } else if (data.type === 'error') {
@@ -482,7 +517,7 @@ async function fetchScene() {
     });
     const body = await resp.json();
     if (!resp.ok) throw new Error(body.detail || ('HTTP ' + resp.status));
-    if (body.scene) setScene(body.scene);
+    if (body.scene) setScene(body.scene, body.encounter_id ?? null);
     else setStatus('No scene returned.');
   } catch (err) {
     setStatus('Fetch failed: ' + err.message);

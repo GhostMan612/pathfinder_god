@@ -22,7 +22,12 @@ from collections.abc import AsyncGenerator
 from dataclasses import asdict, dataclass, is_dataclass
 from typing import ClassVar, Self
 
-from app.agents.encounter_stage import attach_stage_scene, stage_event
+from app.agents.encounter_stage import (
+    attach_stage_scene,
+    scene_from_state,
+    stage_event,
+    stage_update_event,
+)
 from app.agents.encounter_state import EncounterStateError
 from app.agents.npc_compiler import NPC_COMPILER_TOOLS, NPCCompilerAgent
 from app.agents.rules_lawyer import (
@@ -890,7 +895,14 @@ class LLMOrchestrator:
         ):
             scene = attach_stage_scene(self.repo, campaign_id, encounter)
             if scene is not None:
-                stage = stage_event(encounter, scene)
+                # The GM tool may pass an updated state (e.g. a fog reveal
+                # folded into the encounter state); when the previous
+                # encounter already carried a scene, send only the changed
+                # keys as a scene.patch frame. No previous scene (the
+                # common first-activation flow) falls back to the full
+                # encounter_stage snapshot, unchanged.
+                before = scene_from_state(previous.state)
+                stage = stage_update_event(encounter, before, scene)
                 refreshed = self.repo.get_encounter(campaign_id, encounter.id)
                 if refreshed is not None:
                     encounter = refreshed
