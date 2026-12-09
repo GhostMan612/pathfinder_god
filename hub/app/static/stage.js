@@ -100,9 +100,49 @@ function draw2d(scene) {
     ctx.fillText((token.name || '?').slice(0, 2).toUpperCase(), cx, cy);
   }
 
+  // Fog of war: polygon mask with holes (clean-room, REA pass-1 §5.3).
+  // Drawn last so unrevealed tokens sit under the fog; the even-odd fill
+  // leaves every cut hole (revealed area) transparent. A fog with no
+  // polygons keeps the old density-only behavior: nothing is drawn.
+  drawFog(ctx, scene, ox, oy, cell);
+
   ctx.strokeStyle = '#2a3142';
   ctx.lineWidth = 1;
   ctx.strokeRect(ox, oy, cell * gw, cell * gh);
+}
+
+function drawFog(ctx, scene, ox, oy, cell) {
+  const fog = scene && scene.fog;
+  const polygons = fog && Array.isArray(fog.polygons) ? fog.polygons : [];
+  if (!polygons.length) return;
+  const path = new Path2D();
+  for (const poly of polygons) {
+    const points = Array.isArray(poly.points) ? poly.points : [];
+    if (points.length < 3) continue;
+    traceRing(path, points, ox, oy, cell);
+    for (const hole of (Array.isArray(poly.holes) ? poly.holes : [])) {
+      if (Array.isArray(hole) && hole.length >= 3) traceRing(path, hole, ox, oy, cell);
+    }
+  }
+  ctx.save();
+  ctx.fillStyle = fog.color || '#0a0d14';
+  ctx.globalAlpha = fog.filled === false ? 0 : 0.88;
+  if (fog.filled !== false) ctx.fill(path, 'evenodd');
+  if (fog.stroke_width > 0) {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = fog.color || '#0a0d14';
+    ctx.lineWidth = Math.max(1, Number(fog.stroke_width) || 1);
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+
+function traceRing(path, points, ox, oy, cell) {
+  path.moveTo(ox + Number(points[0][0]) * cell, oy + Number(points[0][1]) * cell);
+  for (let i = 1; i < points.length; i++) {
+    path.lineTo(ox + Number(points[i][0]) * cell, oy + Number(points[i][1]) * cell);
+  }
+  path.closePath();
 }
 
 // ── 3D view ──────────────────────────────────────────────────────────

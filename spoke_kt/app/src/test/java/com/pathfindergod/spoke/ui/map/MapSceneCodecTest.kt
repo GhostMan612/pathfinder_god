@@ -81,6 +81,37 @@ class MapSceneCodecTest {
     }
 
     @Test
+    fun decodesFogPolygonsWithHolesAndRoundTrips() {
+        val foggy = """
+            {
+              "grid": {"w": 10, "h": 8, "tile_m": 1.0},
+              "fog": {
+                "color": "#0a0d14", "density": 0.02,
+                "stroke_width": 2.0, "filled": true,
+                "polygons": [
+                  {
+                    "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]],
+                    "holes": [[[2.0, 2.0], [4.0, 2.0], [4.0, 4.0], [2.0, 4.0]]]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val scene = MapSceneCodec.decode(foggy)
+        assertNotNull(scene)
+        scene!!
+        val fog = scene.fog
+        assertNotNull(fog)
+        fog!!
+        assertEquals(2.0f, fog.strokeWidth, 0.0001f)
+        assertTrue(fog.filled)
+        assertEquals(1, fog.polygons.size)
+        assertEquals(listOf(0.0f, 0.0f), fog.polygons.single().points.first())
+        assertEquals(1, fog.polygons.single().holes.size)
+        assertEquals(fog, MapSceneCodec.decode(MapSceneCodec.encode(scene))!!.fog)
+    }
+
+    @Test
     fun decodesPlayableTokensDoorsCorridorsSpawnAndExit() {
         val playable = """
             {

@@ -1796,6 +1796,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /map/fog/reveal:
+    post:
+      tags:
+      - map
+      summary: Reveal Fog
+      description: 'Cut a reveal shape out of a fog mask (boolean difference).
+
+
+        Stateless: fog lives on the scene, so the caller sends the current fog
+
+
+        and gets the updated fog back — no second fog store. Same auth as the
+
+
+        rest of this router (none: ``/map/generate`` takes no API key either;
+
+
+        the hub is local-only). Invalid geometry is a 400; malformed JSON
+
+
+        shapes are a 422 from pydantic.'
+      operationId: reveal_fog_map_fog_reveal_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FogRevealRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FogResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /voice/transcribe:
     post:
       tags:
@@ -3619,6 +3660,28 @@ components:
       required:
       - q
       title: FetchRequest
+    FogPolygonResponse:
+      properties:
+        points:
+          items:
+            items:
+              type: number
+            type: array
+          type: array
+          title: Points
+        holes:
+          items:
+            items:
+              items:
+                type: number
+              type: array
+            type: array
+          type: array
+          title: Holes
+      type: object
+      required:
+      - points
+      title: FogPolygonResponse
     FogResponse:
       properties:
         color:
@@ -3627,11 +3690,35 @@ components:
         density:
           type: number
           title: Density
+        stroke_width:
+          type: number
+          title: Stroke Width
+          default: 1.0
+        filled:
+          type: boolean
+          title: Filled
+          default: true
+        polygons:
+          items:
+            $ref: '#/components/schemas/FogPolygonResponse'
+          type: array
+          title: Polygons
       type: object
       required:
       - color
       - density
       title: FogResponse
+    FogRevealRequest:
+      properties:
+        fog:
+          $ref: '#/components/schemas/FogResponse'
+        cut_polygon:
+          $ref: '#/components/schemas/FogPolygonResponse'
+      type: object
+      required:
+      - fog
+      - cut_polygon
+      title: FogRevealRequest
     GenerateRequest:
       properties:
         prompt:

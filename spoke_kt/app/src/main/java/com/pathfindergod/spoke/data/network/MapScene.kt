@@ -43,9 +43,18 @@ data class MapLightDto(
 )
 
 @Serializable
+data class MapFogPolygonDto(
+    val points: List<List<Float>> = emptyList(),
+    val holes: List<List<List<Float>>> = emptyList(),
+)
+
+@Serializable
 data class MapFogDto(
     val color: String = "#0a0d14",
     val density: Float = 0.02f,
+    @SerialName("stroke_width") val strokeWidth: Float = 1f,
+    val filled: Boolean = true,
+    val polygons: List<MapFogPolygonDto> = emptyList(),
 )
 
 @Serializable
