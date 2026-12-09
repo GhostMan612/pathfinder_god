@@ -83,7 +83,6 @@ import com.pathfindergod.spoke.ui.theme.GoldAccent
 import com.pathfindergod.spoke.ui.theme.TextPrimary
 import com.pathfindergod.spoke.ui.theme.TextSecondary
 import com.pathfindergod.spoke.ui.viewmodel.MapViewModel
-import kotlin.math.minOf
 
 const val MIN_ZOOM = 0.5f
 const val MAX_ZOOM = 6f
