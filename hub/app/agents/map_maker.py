@@ -16,6 +16,8 @@ import base64
 import io
 import json
 import logging
+import math
+import re
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -35,6 +37,105 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 CELL_SIZE = 50
+
+# Attribution (REA pass-1 §5.1a / §5.1c / §5.6b): the grid scale +
+# measurement vocabulary, the layer tags, and the Ruler type are adapted
+# from the Owlbear Rodeo SDK (MIT, Copyright (c) Owlbear Rodeo) — field and
+# enum names only, implemented natively in Python. No SDK code was pasted.
+# Sources: owlbear-sdk/src/types/Grid.ts (Grid {dpi, style, type,
+# measurement: CHEBYSHEV|ALTERNATING|EUCLIDEAN|MANHATTAN, scale: string}),
+# owlbear-sdk/src/types/items/Item.ts (Layer enum), and
+# owlbear-sdk/src/types/items/Ruler.ts (Ruler + RulerBuilder).
+#
+# Case note: the SDK enums are UPPER_SNAKE; the wire form here is
+# lowercase for measurements (chebyshev/alternating/euclidean/manhattan)
+# and UPPER for layers/styles, matching Pathfinder's existing conventions.
+# PF2e's diagonal rule is "alternating": the 1st diagonal costs 5 ft,
+# the 2nd 10 ft, then 5 ft, 10 ft, ...
+MEASUREMENTS = ("chebyshev", "alternating", "euclidean", "manhattan")
+
+# Owlbear SDK Layer enum, PF2e-relevant subset. The SDK has 15 values;
+# MOUNT / ATTACHMENT / NOTE / TEXT / POINTER / POST_PROCESS / CONTROL /
+# POPOVER have no Pathfinder scene meaning yet, so they are not imported —
+# adding one later is a one-line change here plus a render-order entry.
+LAYERS = ("MAP", "GRID", "DRAWING", "PROP", "CHARACTER", "RULER", "FOG")
+LAYER_ORDER = {
+    "MAP": 0,
+    "GRID": 1,
+    "DRAWING": 2,
+    "PROP": 3,
+    "CHARACTER": 4,
+    "RULER": 5,
+    "FOG": 6,
+}
+RULER_STYLES = ("FILLED", "DASHED")
+
+
+def _validated_measurement(value: str) -> str:
+    normalized = str(value).strip().lower()
+    if normalized not in MEASUREMENTS:
+        raise ValueError(
+            f"unknown grid measurement: {value!r} "
+            f"(expected one of {', '.join(MEASUREMENTS)})"
+        )
+    return normalized
+
+
+def _validated_layer(value: str) -> str:
+    normalized = str(value).strip().upper()
+    if normalized not in LAYERS:
+        raise ValueError(
+            f"unknown layer: {value!r} (expected one of {', '.join(LAYERS)})"
+        )
+    return normalized
+
+
+def scale_feet(scale: str) -> float:
+    """Feet per grid cell from a scale string like ``"5ft"`` (SDK Grid.scale)."""
+    match = re.match(r"^\s*(\d+(?:\.\d+)?)", str(scale))
+    if match is None:
+        raise ValueError(
+            f"cannot parse grid scale: {scale!r} (expected e.g. '5ft')"
+        )
+    return float(match.group(1))
+
+
+def distance_cells(
+    a: MapPoint | tuple[int, int],
+    b: MapPoint | tuple[int, int],
+    measurement: str = "alternating",
+) -> float:
+    """Grid distance between two cells, in cell units (pure, deterministic).
+
+    chebyshev: max(|dx|, |dy|); manhattan: |dx| + |dy|; euclidean: the
+    straight-line distance; alternating (PF2e): straight steps cost 1 cell
+    and diagonal steps alternate 1, 2, 1, 2, ... cells — i.e. 5 ft, 10 ft,
+    5 ft, 10 ft, ... at the default 5 ft scale.
+    """
+    ax, ay = (a.x, a.y) if isinstance(a, MapPoint) else (int(a[0]), int(a[1]))
+    bx, by = (b.x, b.y) if isinstance(b, MapPoint) else (int(b[0]), int(b[1]))
+    dx, dy = abs(bx - ax), abs(by - ay)
+    mode = _validated_measurement(measurement)
+    if mode == "chebyshev":
+        return float(max(dx, dy))
+    if mode == "manhattan":
+        return float(dx + dy)
+    if mode == "euclidean":
+        return math.hypot(dx, dy)
+    straight = max(dx, dy) - min(dx, dy)
+    diagonals = min(dx, dy)
+    return float(straight + (diagonals // 2) * 3 + (diagonals % 2))
+
+
+def ruler_distance(ruler: MapRuler, grid: MapGrid) -> tuple[float, float]:
+    """``(feet, cells)`` along a ruler.
+
+    Uses the ruler's own measurement when set, else the grid's. Feet are
+    cells times the grid scale (``"5ft"`` -> 5.0 ft per cell).
+    """
+    measurement = ruler.measurement or grid.measurement
+    cells = distance_cells(ruler.start, ruler.end, measurement)
+    return (cells * scale_feet(grid.scale), cells)
 
 PROP_TYPES = ("crate", "brazier", "pillar", "chest", "barrel", "altar")
 TOKEN_KINDS = ("hero", "monster", "npc", "loot", "door", "trap")
@@ -84,6 +185,14 @@ class MapToken:
     # Loot tokens point at the items row they represent. There is no loot
     # combatant, so item_id is the addressable entity for that kind.
     item_id: int | None = None
+    # Owlbear SDK (MIT) Layer vocabulary, PF2e subset (see LAYERS above).
+    # Drives draw order in stage.js / the spoke Map tab: CHARACTER paints
+    # over PROP. Rotation is degrees clockwise, 0 = facing up (north).
+    layer: str = "CHARACTER"
+    rotation: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.layer = _validated_layer(self.layer)
 
 
 @dataclass
@@ -93,6 +202,38 @@ class MapProp:
     y: int
     rot: int
     scale: float = 1.0
+    # Owlbear SDK (MIT) Layer vocabulary, PF2e subset (see LAYERS above).
+    layer: str = "PROP"
+
+    def __post_init__(self) -> None:
+        self.layer = _validated_layer(self.layer)
+
+
+@dataclass
+class MapRuler:
+    """A measurement ruler (Owlbear SDK Ruler vocabulary, adapted natively).
+
+    ``measurement`` is empty when the ruler should use the grid's
+    measurement; ``style`` is FILLED (solid line) or DASHED. The ruler
+    itself sits on the RULER layer, between CHARACTER and FOG in draw order.
+    """
+
+    start: MapPoint
+    end: MapPoint
+    measurement: str = ""
+    style: str = "FILLED"
+    layer: str = "RULER"
+
+    def __post_init__(self) -> None:
+        self.style = str(self.style).strip().upper()
+        if self.style not in RULER_STYLES:
+            raise ValueError(
+                f"unknown ruler style: {self.style!r} "
+                f"(expected one of {', '.join(RULER_STYLES)})"
+            )
+        self.layer = _validated_layer(self.layer)
+        if self.measurement:
+            self.measurement = _validated_measurement(self.measurement)
 
 
 @dataclass
@@ -128,6 +269,14 @@ class MapGrid:
     w: int
     h: int
     tile_m: float
+    # Owlbear SDK (MIT) Grid vocabulary, adapted natively: scale is the
+    # SDK's scale string (e.g. "5ft"); measurement is one of MEASUREMENTS
+    # (PF2e default "alternating"). Unknown measurements are rejected loudly.
+    scale: str = "5ft"
+    measurement: str = "alternating"
+
+    def __post_init__(self) -> None:
+        self.measurement = _validated_measurement(self.measurement)
 
 
 @dataclass
@@ -144,6 +293,7 @@ class MapScene:
     spawn: MapPoint | None = None
     exit: MapPoint | None = None
     tokens: list[MapToken] = field(default_factory=list)
+    rulers: list[MapRuler] = field(default_factory=list)
     connected: bool = True
 
     def to_dict(self) -> dict[str, Any]:
@@ -626,6 +776,7 @@ class MapMakerAgent:
                         y=ty,
                         z=round(max(1, heightmap[ty][tx]) * 0.5, 2),
                         color=TOKEN_COLORS["hero"],
+                        layer="CHARACTER",
                     )
                 )
 
@@ -640,6 +791,7 @@ class MapMakerAgent:
                         y=ty,
                         z=round(max(1, heightmap[ty][tx]) * 0.5, 2),
                         color=TOKEN_COLORS["npc"],
+                        layer="CHARACTER",
                     )
                 )
 
@@ -654,6 +806,7 @@ class MapMakerAgent:
                         y=ty,
                         z=round(max(1, heightmap[ty][tx]) * 0.5, 2),
                         color=TOKEN_COLORS["monster"],
+                        layer="CHARACTER",
                     )
                 )
 
@@ -668,6 +821,7 @@ class MapMakerAgent:
                         y=ty,
                         z=round(max(1, heightmap[ty][tx]) * 0.5, 2),
                         color=TOKEN_COLORS["loot"],
+                        layer="PROP",
                     )
                 )
 
@@ -684,6 +838,7 @@ class MapMakerAgent:
                         y=door.y,
                         z=round(max(1, heightmap[door.y][door.x]) * 0.5, 2),
                         color=TOKEN_COLORS["door"],
+                        layer="PROP",
                     )
                 )
             trap_features = [
@@ -701,6 +856,7 @@ class MapMakerAgent:
                         y=trap.y,
                         z=round(max(1, heightmap[trap.y][trap.x]) * 0.5, 2),
                         color=TOKEN_COLORS["trap"],
+                        layer="PROP",
                     )
                 )
 

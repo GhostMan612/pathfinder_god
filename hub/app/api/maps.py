@@ -54,6 +54,8 @@ class GridResponse(BaseModel):
     w: int
     h: int
     tile_m: float
+    scale: str = "5ft"
+    measurement: str = "alternating"
 
 
 class ZoneResponse(BaseModel):
@@ -68,6 +70,7 @@ class PropResponse(BaseModel):
     y: int
     rot: int = Field(ge=0, le=270)
     scale: float = 1.0
+    layer: str = "PROP"
 
 
 class LightResponse(BaseModel):
@@ -148,6 +151,16 @@ class TokenResponse(BaseModel):
     encounter_id: int | None = None
     combatant_id: int | None = None
     item_id: int | None = None
+    layer: str = "CHARACTER"
+    rotation: float = 0.0
+
+
+class RulerResponse(BaseModel):
+    start: PointResponse
+    end: PointResponse
+    measurement: str = ""
+    style: str = "FILLED"
+    layer: str = "RULER"
 
 
 class SceneResponse(BaseModel):
@@ -163,6 +176,7 @@ class SceneResponse(BaseModel):
     spawn: PointResponse | None = None
     exit: PointResponse | None = None
     tokens: list[TokenResponse] = Field(default_factory=list)
+    rulers: list[RulerResponse] = Field(default_factory=list)
     connected: bool = True
 
 

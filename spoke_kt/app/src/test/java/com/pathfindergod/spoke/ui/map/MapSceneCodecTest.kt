@@ -112,6 +112,48 @@ class MapSceneCodecTest {
     }
 
     @Test
+    fun decodesGridScaleMeasurementTokenLayersAndRulers() {
+        val scene = MapSceneCodec.decode(
+            """
+            {
+              "grid": {"w": 6, "h": 5, "tile_m": 1.0, "scale": "5ft", "measurement": "alternating"},
+              "props": [{"type": "crate", "x": 1, "y": 1, "rot": 90, "scale": 1.0, "layer": "PROP"}],
+              "tokens": [
+                {"id": "hero-1", "name": "SAMPLE HERO", "kind": "hero", "x": 2, "y": 2, "layer": "CHARACTER", "rotation": 90.0},
+                {"id": "loot-1", "name": "Sunblade", "kind": "loot", "x": 3, "y": 3, "layer": "PROP"}
+              ],
+              "rulers": [
+                {"start": {"x": 1, "y": 1}, "end": {"x": 3, "y": 3}, "measurement": "", "style": "DASHED", "layer": "RULER"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(scene)
+        scene!!
+        assertEquals("5ft", scene.grid.scale)
+        assertEquals("alternating", scene.grid.measurement)
+        assertEquals("PROP", scene.props.single().layer)
+        assertEquals("CHARACTER", scene.tokens[0].layer)
+        assertEquals(90f, scene.tokens[0].rotation, 0.0001f)
+        assertEquals("PROP", scene.tokens[1].layer)
+        assertEquals(0f, scene.tokens[1].rotation, 0.0001f)
+        assertEquals(1, scene.rulers.size)
+        assertEquals("DASHED", scene.rulers.single().style)
+        assertEquals(1, scene.rulers.single().start.x)
+        assertEquals(3, scene.rulers.single().end.x)
+        assertEquals(scene, MapSceneCodec.decode(MapSceneCodec.encode(scene)))
+    }
+
+    @Test
+    fun newSceneFieldsDefaultOnOldPayloads() {
+        val scene = MapSceneCodec.decode(payload)!!
+        assertEquals("5ft", scene.grid.scale)
+        assertEquals("alternating", scene.grid.measurement)
+        assertEquals("PROP", scene.props.first().layer)
+        assertTrue(scene.rulers.isEmpty())
+    }
+
+    @Test
     fun decodesPlayableTokensDoorsCorridorsSpawnAndExit() {
         val playable = """
             {

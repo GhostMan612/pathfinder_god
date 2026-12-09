@@ -3777,6 +3777,14 @@ components:
         tile_m:
           type: number
           title: Tile M
+        scale:
+          type: string
+          title: Scale
+          default: 5ft
+        measurement:
+          type: string
+          title: Measurement
+          default: alternating
       type: object
       required:
       - w
@@ -4620,6 +4628,10 @@ components:
           type: number
           title: Scale
           default: 1.0
+        layer:
+          type: string
+          title: Layer
+          default: PROP
       type: object
       required:
       - type
@@ -4627,6 +4639,29 @@ components:
       - y
       - rot
       title: PropResponse
+    RulerResponse:
+      properties:
+        start:
+          $ref: '#/components/schemas/PointResponse'
+        end:
+          $ref: '#/components/schemas/PointResponse'
+        measurement:
+          type: string
+          title: Measurement
+          default: ''
+        style:
+          type: string
+          title: Style
+          default: FILLED
+        layer:
+          type: string
+          title: Layer
+          default: RULER
+      type: object
+      required:
+      - start
+      - end
+      title: RulerResponse
     ReadinessResponse:
       properties:
         status:
@@ -4750,6 +4785,11 @@ components:
             $ref: '#/components/schemas/TokenResponse'
           type: array
           title: Tokens
+        rulers:
+          items:
+            $ref: '#/components/schemas/RulerResponse'
+          type: array
+          title: Rulers
         connected:
           type: boolean
           title: Connected
@@ -4975,6 +5015,14 @@ components:
           - type: integer
           - type: 'null'
           title: Item Id
+        layer:
+          type: string
+          title: Layer
+          default: CHARACTER
+        rotation:
+          type: number
+          title: Rotation
+          default: 0.0
       type: object
       required:
       - id

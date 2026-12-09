@@ -16,6 +16,10 @@ data class MapGridDto(
     val w: Int,
     val h: Int,
     @SerialName("tile_m") val tileM: Float = 1f,
+    // Owlbear SDK (MIT) Grid vocabulary, PF2e subset: scale string ("5ft")
+    // + measurement enum (PF2e default "alternating").
+    val scale: String = "5ft",
+    val measurement: String = "alternating",
 )
 
 @Serializable
@@ -32,6 +36,8 @@ data class MapPropDto(
     val y: Int,
     val rot: Int = 0,
     val scale: Float = 1f,
+    // Owlbear SDK (MIT) Layer vocabulary, PF2e subset.
+    val layer: String = "PROP",
 )
 
 @Serializable
@@ -88,6 +94,20 @@ data class MapTokenDto(
     @SerialName("encounter_id") val encounterId: Int? = null,
     @SerialName("combatant_id") val combatantId: Int? = null,
     @SerialName("item_id") val itemId: Int? = null,
+    // Owlbear SDK (MIT) Layer vocabulary, PF2e subset. Rotation is degrees
+    // clockwise, 0 = facing up (north).
+    val layer: String = "CHARACTER",
+    val rotation: Float = 0f,
+)
+
+@Serializable
+data class MapRulerDto(
+    val start: MapPointDto,
+    val end: MapPointDto,
+    // Empty measurement means "use the grid's measurement".
+    val measurement: String = "",
+    val style: String = "FILLED",
+    val layer: String = "RULER",
 )
 
 @Serializable
@@ -104,6 +124,7 @@ data class MapSceneDto(
     val spawn: MapPointDto? = null,
     val exit: MapPointDto? = null,
     val tokens: List<MapTokenDto> = emptyList(),
+    val rulers: List<MapRulerDto> = emptyList(),
     val connected: Boolean = true,
 )
 
