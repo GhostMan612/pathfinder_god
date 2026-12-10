@@ -6,6 +6,7 @@
 package com.pathfindergod.spoke.ui.pit
 
 import com.pathfindergod.spoke.ui.dice.Die
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -19,6 +20,8 @@ data class DieMesh(
     val faceNumbers: IntArray,
     val faceKinds: IntArray,
     val facePoints: List<List<FloatArray>>,
+    val faceUvs: List<List<FloatArray>>,
+    val faceUps: List<FloatArray>,
     val centroidNormals: FloatArray,
     val cols: Int,
     val rows: Int,
@@ -30,6 +33,27 @@ data class DieMesh(
         centroidNormals[face * 3 + 1],
         centroidNormals[face * 3 + 2],
     )
+
+    fun planeNormal(face: Int): FloatArray {
+        val corners = facePoints[face]
+        val u = floatArrayOf(
+            corners[1][0] - corners[0][0],
+            corners[1][1] - corners[0][1],
+            corners[1][2] - corners[0][2],
+        )
+        val v = floatArrayOf(
+            corners[2][0] - corners[0][0],
+            corners[2][1] - corners[0][1],
+            corners[2][2] - corners[0][2],
+        )
+        val n = floatArrayOf(
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        )
+        val length = sqrt((n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).toDouble()).toFloat()
+        return floatArrayOf(n[0] / length, n[1] / length, n[2] / length)
+    }
 
     fun faceIndexOf(value: Int): Int = faceNumbers.indexOf(value)
 
@@ -49,6 +73,7 @@ object DieMeshBuilder {
 
     private data class Poly(val verts: IntArray, val kind: Int)
     private data class Tri(val v: IntArray, val c: IntArray, val face: Int)
+    private data class FaceFrame(val uvs: List<FloatArray>, val up: FloatArray)
 
     fun tileCorner(kind: Int, k: Int): Pair<Float, Float> {
         if (kind == QUAD) {
@@ -378,13 +403,15 @@ object DieMeshBuilder {
                 next++
             }
         }
+        val frames = polys.map { poly -> projectFace(poly.verts.map { unit[it] }) }
+        val faceUvs = frames.map { it.uvs }
+        val faceUps = frames.map { it.up }
         val grid = DieAtlas.gridFor(polys.size)
         val positions = FloatArray(tris.size * 9)
         val uvs = FloatArray(tris.size * 6)
         val tangents = FloatArray(tris.size * 12)
         val indices = ShortArray(tris.size * 3) { it.toShort() }
         tris.forEachIndexed { ti, tri ->
-            val kind = polys[tri.face].kind
             val col = tri.face % grid.cols
             val row = tri.face / grid.cols
             for (corner in 0 until 3) {
@@ -393,7 +420,9 @@ object DieMeshBuilder {
                 positions[out * 3] = v[0]
                 positions[out * 3 + 1] = v[1]
                 positions[out * 3 + 2] = v[2]
-                val (fx, fy) = tileCorner(kind, tri.c[corner])
+                val projectedCorner = faceUvs[tri.face][tri.c[corner]]
+                val fx = projectedCorner[0]
+                val fy = projectedCorner[1]
                 uvs[out * 2] = (col + fx) / grid.cols
                 uvs[out * 2 + 1] = (row + fy) / grid.rows
             }
@@ -415,9 +444,44 @@ object DieMeshBuilder {
             faceNumbers = numbers,
             faceKinds = polys.map { it.kind }.toIntArray(),
             facePoints = points,
+            faceUvs = faceUvs,
+            faceUps = faceUps,
             centroidNormals = centroidNormals,
             cols = grid.cols,
             rows = grid.rows,
+        )
+    }
+
+    private fun projectFace(corners: List<FloatArray>): FaceFrame {
+        val center = centroidOf(corners)
+        val n = norm(newellOf(corners))
+        val seed = if (abs(n[1]) < 0.9f) {
+            floatArrayOf(0f, 1f, 0f)
+        } else {
+            floatArrayOf(0f, 0f, 1f)
+        }
+        val vAxis = norm(sub(seed, scale(n, dot(seed, n))))
+        val uAxis = norm(cross(vAxis, n))
+        var maxU = 0f
+        var maxV = 0f
+        val projected = corners.map { point ->
+            val offset = sub(point, center)
+            val x = dot(offset, uAxis)
+            val y = dot(offset, vAxis)
+            maxU = maxOf(maxU, abs(x))
+            maxV = maxOf(maxV, abs(y))
+            floatArrayOf(x, y)
+        }
+        val span = 0.36f
+        val factor = minOf(
+            if (maxU > 1e-6f) span / maxU else Float.MAX_VALUE,
+            if (maxV > 1e-6f) span / maxV else Float.MAX_VALUE,
+        )
+        return FaceFrame(
+            projected.map { point ->
+                floatArrayOf(0.5f + point[0] * factor, 0.5f - point[1] * factor)
+            },
+            vAxis,
         )
     }
 
