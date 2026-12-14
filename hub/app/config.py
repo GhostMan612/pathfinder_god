@@ -10,6 +10,8 @@ so the same code runs on the laptop (native Windows or WSL) without edits.
 from __future__ import annotations
 
 import ipaddress
+import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
@@ -20,6 +22,8 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # Repo root = two levels up from this file (hub/app/config.py -> repo/).
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIR = REPO_ROOT / "data"
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -50,6 +54,11 @@ class Settings(BaseSettings):
     # --- Local LLM (Ollama) ---
     # The laptop is CPU-only, so default to a small, fast model.
     ollama_host: str = "http://127.0.0.1:11450"
+    # Read by scripts/check_ollama_bind.py and the start scripts, which start
+    # `ollama serve` on this loopback address; the hub itself dials
+    # ollama_host. docker-compose.yml uses PFGOD_OLLAMA_PORT too.
+    ollama_port: int = 11450
+    ollama_bind: str = ""
     ollama_model: str = "phi4-mini"
     ollama_num_predict: int = 1200  # room for full character JSON + bio
     ollama_temperature: float = 0.3
@@ -204,10 +213,68 @@ class Settings(BaseSettings):
         return [self.data_dir / name for name in self.db_filenames]
 
 
+# Names an old .env or compose file sets without the PFGOD_ prefix. The hub
+# ignores them (extra="ignore" stays so old files still load), so warn once
+# per name instead of failing silently (audit H5).
+UNPREFIXED_NAMES: tuple[str, ...] = (
+    "HOST",
+    "PORT",
+    "OLLAMA_HOST",
+    "OLLAMA_MODEL",
+    "OLLAMA_NUM_PREDICT",
+    "OLLAMA_TEMPERATURE",
+    "OLLAMA_TIMEOUT_S",
+    "CAMPAIGN_STATE_PATH",
+    "DATA_DIR",
+    "API_KEY_SHA256",
+    "LOG_LEVEL",
+)
+
+
+def _is_watched(name: str) -> bool:
+    return name in UNPREFIXED_NAMES or name.startswith("RAG_")
+
+
+def _dotenv_names(path: Path) -> list[str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    names = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name = line.split("=", 1)[0].removeprefix("export ").strip()
+        names.append(name)
+    return names
+
+
+def warn_unprefixed_env(env_file: str | Path = ".env") -> list[str]:
+    """Log one WARNING for each unprefixed setting name the hub ignores."""
+    seen = [name for name in os.environ if _is_watched(name)]
+    seen += _dotenv_names(Path(env_file))
+    warned: list[str] = []
+    fields = Settings.model_fields
+    for name in dict.fromkeys(seen):
+        if not _is_watched(name):
+            continue
+        message = f"{name} is ignored by the hub"
+        if name.lower() in fields:
+            message += f"; use PFGOD_{name}"
+            if name.startswith("OLLAMA_"):
+                message += " (fine if it is meant for ollama serve)"
+        logger.warning(message)
+        warned.append(name)
+    return warned
+
+
 @lru_cache
 def get_settings() -> Settings:
     """Cached settings singleton."""
-    return Settings()
+    loaded = Settings()
+    warn_unprefixed_env()
+    return loaded
 
 
 settings = get_settings()

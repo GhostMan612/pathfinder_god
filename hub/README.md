@@ -39,9 +39,34 @@ announces `_pathfindergod._tcp` over mDNS so the phone finds it automatically
 Settings live in `hub/.env` (see `.env.example`, `PFGOD_*` keys) — never commit it.
 
 The Hub reaches Ollama at `http://127.0.0.1:11450` (`config.py` default). Do not
-override it with `11434` in a local `.env`; if your daemon uses another port, set
+point it at Ollama's old default port in a local `.env`; if your daemon uses another port, set
 `PFGOD_OLLAMA_HOST` in the environment (environment variables win over `.env`) and
 verify with `curl.exe http://127.0.0.1:11450/api/tags`.
+
+### Running with Docker
+
+`docker-compose.yml` runs the hub and its own Ollama container. Ollama
+publishes no port: the hub reaches it as `http://ollama:${PFGOD_OLLAMA_PORT:-11450}`
+on the compose network. Compose reads settings from the environment or a `.env`
+next to `docker-compose.yml`, never from `hub/.env`, and the image bakes in no
+`.env`.
+
+- `PFGOD_API_KEY_SHA256` is required; `docker compose up` stops without it.
+- `PFGOD_PUBLISH_ADDR` picks the host address for port 8000 (default
+  `127.0.0.1`). For the phone, set the Wi-Fi address it dials.
+- `PFGOD_ALLOWED_CLIENT_CIDRS` optionally limits which clients may try the key.
+- `PFGOD_UID`/`PFGOD_GID` (default 1000) should own `./data` on the host.
+
+Check it (not run in CI or here):
+
+```sh
+PFGOD_API_KEY_SHA256=<hash> docker compose up -d
+curl -fsS -H "X-API-Key: <key>" http://${PFGOD_PUBLISH_ADDR:-127.0.0.1}:8000/ready
+docker compose port ollama 11450   # prints nothing: Ollama is not published
+```
+
+The hub warns at startup about unprefixed names it ignores (`OLLAMA_HOST`,
+`HOST`, `RAG_LIMIT` ...). `OLLAMA_HOST` set for `ollama serve` itself is fine.
 
 ### Running with HTTPS (TLS) for a phone
 

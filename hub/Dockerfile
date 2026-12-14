@@ -37,12 +37,17 @@ RUN groupadd -r pathfinder && useradd -r -g pathfinder pathfinder
 COPY --from=builder /usr/local/lib/python3.14/site-packages /usr/local/lib/python3.14/site-packages
 COPY --from=builder /usr/local/bin/ /usr/local/bin/
 
-# Copy application code
+# Copy application code. No .env is baked in: settings come from the
+# environment (docker-compose.yml) so an example file never becomes config.
 COPY app/ ./app/
-COPY .env.example .env
 
-# Create data directory with correct permissions
-RUN mkdir -p /app/data && chown -R pathfinder:pathfinder /app/data
+# /data holds campaigns, rules DBs and TLS files. Compose bind-mounts ./data
+# here and runs as PFGOD_UID:PFGOD_GID, so the host directory's owner writes
+# it; nothing chowns a host mount. Without a mount, the image's own /data is
+# writable by any runtime user.
+ENV PFGOD_DATA_DIR=/data \
+    HOME=/tmp
+RUN mkdir -p /data && chmod 1777 /data
 
 # Switch to non-root user
 USER pathfinder

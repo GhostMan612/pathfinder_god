@@ -3,24 +3,35 @@
 # The Future Dictates the Past and the Past is Always Present.
 # ============================================================
 
-version: '3.8'
+# Settings come from the environment or a .env file next to this file
+# (compose reads it for ${...}). The hub only reads PFGOD_-prefixed names.
+#   PFGOD_API_KEY_SHA256  required: SHA-256 (hex) of the key the phone sends
+#   PFGOD_PUBLISH_ADDR    host address the hub port is published on
+#                         (default 127.0.0.1; set the Wi-Fi address the phone dials)
+#   PFGOD_ALLOWED_CLIENT_CIDRS  optional comma list of client CIDRs
+#   PFGOD_OLLAMA_PORT     Ollama's port inside the compose network (default 11450)
+#   PFGOD_UID / PFGOD_GID owner of ./data on the host (default 1000:1000)
+# Ollama publishes no port: only the hub reaches it, over the compose network.
 
 services:
-  # ─── Hub (FastAPI + Ollama) ───
+  # ─── Hub (FastAPI) ───
   hub:
     build:
       context: ./hub
       dockerfile: Dockerfile
     container_name: pathfinder-hub
     restart: unless-stopped
+    user: "${PFGOD_UID:-1000}:${PFGOD_GID:-1000}"
     environment:
-      - OLLAMA_HOST=http://ollama:11434
+      - PFGOD_HOST=0.0.0.0
+      - PFGOD_OLLAMA_HOST=http://ollama:${PFGOD_OLLAMA_PORT:-11450}
       - PFGOD_DATA_DIR=/data
+      - PFGOD_API_KEY_SHA256=${PFGOD_API_KEY_SHA256:?set PFGOD_API_KEY_SHA256}
+      - PFGOD_ALLOWED_CLIENT_CIDRS=${PFGOD_ALLOWED_CLIENT_CIDRS:-}
     volumes:
       - ./data:/data
-      - ./hub/.env:/app/.env:ro
     ports:
-      - "8000:8000"
+      - "${PFGOD_PUBLISH_ADDR:-127.0.0.1}:8000:8000"
     depends_on:
       ollama:
         condition: service_healthy
@@ -37,19 +48,19 @@ services:
         reservations:
           memory: 1G
 
-  # ─── Ollama (Local LLM) ───
+  # ─── Ollama (Local LLM, no published port) ───
   ollama:
     image: ollama/ollama:latest
     container_name: pathfinder-ollama
     restart: unless-stopped
     environment:
-      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_HOST=0.0.0.0:${PFGOD_OLLAMA_PORT:-11450}
     volumes:
       - ollama_data:/root/.ollama
-    ports:
-      - "11434:11434"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434"]
+      # The ollama image ships the ollama CLI, not curl; the CLI asks the
+      # server at this address and fails when it does not answer.
+      test: ["CMD-SHELL", "OLLAMA_HOST=http://localhost:${PFGOD_OLLAMA_PORT:-11450} ollama list"]
       interval: 30s
       timeout: 10s
       retries: 3

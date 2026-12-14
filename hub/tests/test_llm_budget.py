@@ -128,7 +128,7 @@ async def test_cancelled_gateway_call_releases_its_permit(tmp_path: Path) -> Non
     )
     gateway = LlmGateway(settings=settings)
     try:
-        async def hang(_payload: dict[str, Any]) -> str:
+        async def hang(_payload: dict[str, Any], _base_url: str | None = None) -> str:
             await asyncio.sleep(3600)
             return ""
 
@@ -137,7 +137,7 @@ async def test_cancelled_gateway_call_releases_its_permit(tmp_path: Path) -> Non
             await asyncio.wait_for(gateway.generate("SAMPLE"), timeout=0.2)
         assert gateway._waiting == 0
 
-        async def fast(_payload: dict[str, Any]) -> str:
+        async def fast(_payload: dict[str, Any], _base_url: str | None = None) -> str:
             return "SAMPLE ANSWER"
 
         gateway._post_generate = fast  # type: ignore[method-assign]
