@@ -15,6 +15,7 @@ from typing import Any
 import anyio
 
 from app.config import get_settings
+from app.db.connect import connect as connect_db
 from app.db.repository import CampaignRepository
 from app.rag._fts import build_match_query, editions_for
 
@@ -56,7 +57,7 @@ def _search_rules_sync(
         # leaked the handle.
         conn: sqlite3.Connection | None = None
         try:
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
+            conn = connect_db(db_path, read_only=True, timeout=10.0)
             conn.row_factory = sqlite3.Row
 
             def take(rows: list) -> None:

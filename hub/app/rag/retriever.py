@@ -14,6 +14,7 @@ from pathlib import Path
 import anyio
 
 from app.config import get_settings
+from app.db.connect import connect as connect_db
 from app.db.repository import CampaignRepository
 from app.rag._fts import build_match_query, editions_for
 from app.rag.semantic_spine import hybrid_search
@@ -70,7 +71,7 @@ class Retriever:
                 break
 
             try:
-                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
+                conn = connect_db(db_path, read_only=True, timeout=10.0)
             except sqlite3.OperationalError as e:
                 logger.warning(f"FTS5 search failed for {ed}: {e}")
                 continue
