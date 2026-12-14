@@ -34,6 +34,7 @@ from app.api.security import (
     RateLimitMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
+    WebSocketLimitMiddleware,
     require_access,
 )
 from app.config import settings
@@ -93,6 +94,8 @@ def create_app() -> FastAPI:
     # Client allow-list (WO-02): added last, so it is the outermost layer and
     # a peer outside PFGOD_ALLOWED_CLIENT_CIDRS is refused before the gate,
     # the rate limiter or any route runs. Loopback always passes.
+    # Websocket caps (WO-07): the HTTP limiter above never sees websockets.
+    app.add_middleware(WebSocketLimitMiddleware)
     app.add_middleware(ClientNetworkMiddleware)
 
     # CORS for the Spoke (phone on the LAN).

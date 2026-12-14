@@ -121,7 +121,13 @@ async def build_character_endpoint(
     lawyer = RulesLawyerAgent(repo)
     agent = CharacterBuilderAgent(llm, lawyer)
     try:
-        result: BuildResult = await agent.build(request.prompt)
+        # WO-07: one turn budget for the whole build, retries included.
+        result: BuildResult = await asyncio.wait_for(
+            agent.build(request.prompt), timeout=settings.llm_turn_budget_s
+        )
+    except (TimeoutError, asyncio.TimeoutError):
+        logger.warning("character build exceeded its %.1fs budget", settings.llm_turn_budget_s)
+        raise HTTPException(status_code=504, detail="Generation timed out") from None
     finally:
         # try/finally: _validate_with_lawyer runs outside any internal try, so
         # an exception there leaked the httpx client and its socket pool.

@@ -169,6 +169,15 @@ Send one JSON frame: `{query, edition, mode?, history}`. Receive frames:
 {type: "end", sources[]} | {type: "error", message}
 ```
 
+The answer runs inside `PFGOD_LLM_TURN_BUDGET_S` (default 30 s). Past it the
+hub sends `{type: "error", code: "timeout", message}` and stops.
+
+Every websocket on the hub (this one, `/voice/asr-stream`, the face socket)
+is capped per socket address: `PFGOD_WS_MAX_PER_IP` open at once (default 4)
+and `PFGOD_WS_CONNECTS_PER_MIN` new connections a minute (default 30). Over
+either limit the socket is closed with code 1013 before it is accepted. No
+header changes the bucket.
+
 The Spoke emits its own `retrying` frame across reconnects (server regenerates
 the answer; clients should clear partial text). 15s ping keeps Android Doze away.
 
@@ -183,7 +192,10 @@ A solo campaign turn uses the same WebSocket instead of a separate
 
 `type: "turn"` is accepted as a marker, but `campaign_id` + `action` are the
 required fields. `actor` defaults to `"player"`; `seed` is optional and makes
-resolution reproducible. `supports_processors` defaults to `false`; an old
+resolution reproducible. Bounds match the REST turn: `campaign_id` 1 to
+2147483647, `actor` 1 to 60 characters. A frame outside them gets
+`{type: "error", code: "invalid_request", message}` and no turn is stored.
+`supports_processors` defaults to `false`; an old
 client sends no flag and is never paused. An opted-in client sends
 `"supports_processors": true` and may then answer one structured pause with a
 second frame (see below).

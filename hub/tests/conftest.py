@@ -112,8 +112,10 @@ def _hermetic_settings(rules_db_dir: Path, monkeypatch, request):
         RateLimitMiddleware,
         _api_rate_limiter,
         _auth_rate_limiter,
+        _ws_limiter,
     )
 
+    _ws_limiter.clear()
     _api_rate_limiter._requests.clear()
     _auth_rate_limiter._requests.clear()
     node = getattr(main.app, "middleware_stack", None)

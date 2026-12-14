@@ -377,6 +377,78 @@ class ClientNetworkMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
+class WebSocketLimiter:
+    """Open-socket and connect-rate bookkeeping per socket address (WO-07).
+
+    RateLimitMiddleware is HTTP-only (BaseHTTPMiddleware never sees the
+    websocket scope), so 150 sockets from one address all got in while plain
+    requests were already being refused. Keys are the TCP peer address from
+    the ASGI scope only; no header ever chooses the bucket.
+    """
+
+    def __init__(self) -> None:
+        self._open: dict[str, int] = {}
+        self._connects: dict[str, list[float]] = {}
+
+    def clear(self) -> None:
+        self._open.clear()
+        self._connects.clear()
+
+    def try_acquire(self, key: str, max_open: int, per_minute: int) -> bool:
+        now = time.monotonic()
+        recent = [t for t in self._connects.get(key, []) if now - t < 60.0]
+        if self._open.get(key, 0) >= max_open or len(recent) >= per_minute:
+            if recent:
+                self._connects[key] = recent
+            else:
+                self._connects.pop(key, None)
+            return False
+        recent.append(now)
+        self._connects[key] = recent
+        self._open[key] = self._open.get(key, 0) + 1
+        return True
+
+    def release(self, key: str) -> None:
+        remaining = self._open.get(key, 0) - 1
+        if remaining > 0:
+            self._open[key] = remaining
+        else:
+            self._open.pop(key, None)
+
+
+_ws_limiter = WebSocketLimiter()
+
+
+class WebSocketLimitMiddleware:
+    """Cap websockets per socket address: PFGOD_WS_MAX_PER_IP open at once and
+    PFGOD_WS_CONNECTS_PER_MIN new connections a minute. Over either limit the
+    socket is closed with 1013 (try again later) before it is accepted.
+    Pure ASGI, so the HTTP limiter stays exactly as it was.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "websocket":
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        key = client[0] if client else "unknown"
+        settings = get_settings()
+        if not _ws_limiter.try_acquire(
+            key, settings.ws_max_per_ip, settings.ws_connects_per_min
+        ):
+            logger.warning("Refused websocket %s from %s: over the per-address limit", scope.get("path"), key)
+            await receive()
+            await send({"type": "websocket.close", "code": 1013, "reason": "Too many connections"})
+            return
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _ws_limiter.release(key)
+
+
 class OriginHostValidationMiddleware:
     """DNS-rebinding gate (MB1-M1, audit #22): reject browser requests from
     foreign origins before any tool or LLM work runs.

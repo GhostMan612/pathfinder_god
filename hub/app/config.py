@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     llm_continuity_budget_s: float = 120.0  # total LLM budget for one process_session / summarize_session call
     llm_builder_attempt_timeout_s: float = 30.0  # per-attempt timeout for builder JSON generations
     llm_ask_budget_s: float = 120.0  # total budget for one orchestrator.generate from a foreground endpoint
+    # WO-07: websockets never passed the HTTP rate limiter. These cap open
+    # sockets and new connections per socket address (never per header).
+    ws_max_per_ip: int = 4
+    ws_connects_per_min: int = 30
 
     # --- LLM gateway / queue ---
     # One resident model on the laptop: the semaphore serializes generations.
