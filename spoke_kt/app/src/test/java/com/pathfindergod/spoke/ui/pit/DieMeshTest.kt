@@ -11,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.acos
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 class DieMeshTest {
@@ -419,6 +420,210 @@ class DieMeshTest {
     }
 
     @Test
+    fun everyDieIsWatertightTwoManifold() {
+        for (die in Die.entries) {
+            val mesh = DieMeshBuilder.build(die)
+            val edges = HashMap<String, Int>()
+            val directed = HashMap<String, Int>()
+            for (tri in 0 until mesh.indices.size / 3) {
+                val v = intArrayOf(
+                    mesh.indices[tri * 3].toInt(),
+                    mesh.indices[tri * 3 + 1].toInt(),
+                    mesh.indices[tri * 3 + 2].toInt(),
+                )
+                for (corner in 0 until 3) {
+                    val a = vertexKey(mesh, v[corner])
+                    val b = vertexKey(mesh, v[(corner + 1) % 3])
+                    val undirected = if (a < b) "$a|$b" else "$b|$a"
+                    edges[undirected] = (edges[undirected] ?: 0) + 1
+                    directed["$a>$b"] = (directed["$a>$b"] ?: 0) + 1
+                }
+            }
+            val badEdges = edges.filter { it.value != 2 }
+            assertTrue("$die open/non-manifold edges=${badEdges.keys.take(6)}", badEdges.isEmpty())
+            val sameDirection = edges.filter { entry ->
+                val parts = entry.key.split("|")
+                (directed["${parts[0]}>${parts[1]}"] ?: 0) == 2 ||
+                    (directed["${parts[1]}>${parts[0]}"] ?: 0) == 2
+            }
+            assertTrue("$die same-direction edges=${sameDirection.keys.take(6)}", sameDirection.isEmpty())
+        }
+    }
+
+    @Test
+    fun everyFaceIsCoplanarWithOutwardUniformNormal() {
+        for (die in Die.entries) {
+            val mesh = DieMeshBuilder.build(die)
+            val faceNormals = mesh.facePoints.map { corners ->
+                val n = PitTransform.normalizeDirection(
+                    PitTransform.cross(sub(corners[1], corners[0]), sub(corners[2], corners[0])),
+                )
+                val center = centroidOf(corners)
+                assertTrue("$die inward face dot=${dot(n, center)}", dot(n, center) > 0f)
+                for (point in corners) {
+                    assertTrue(
+                        "$die non-coplanar vertex offset=${dot(sub(point, corners[0]), n)}",
+                        kotlin.math.abs(dot(sub(point, corners[0]), n)) < 1e-4f,
+                    )
+                }
+                n
+            }
+            for (tri in 0 until mesh.indices.size / 3) {
+                val a = vertex(mesh, tri * 3)
+                val b = vertex(mesh, tri * 3 + 1)
+                val c = vertex(mesh, tri * 3 + 2)
+                val triangleNormal = PitTransform.normalizeDirection(
+                    PitTransform.cross(sub(b, a), sub(c, a)),
+                )
+                val agreement = faceNormals.maxOf { dot(triangleNormal, it) }
+                assertTrue(
+                    "$die tri $tri normal agreement=$agreement",
+                    agreement >= 0.9999f,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun everyVertexUvStaysInsideItsAtlasCell() {
+        for (die in Die.entries) {
+            val mesh = DieMeshBuilder.build(die)
+            val vertices = mesh.indices.size
+            for (v in 0 until vertices) {
+                val u = mesh.uvs[v * 2]
+                val w = mesh.uvs[v * 2 + 1]
+                assertTrue("$die u $u", u > 0f && u < 1f)
+                assertTrue("$die v $w", w > 0f && w < 1f)
+                val localU = u * mesh.cols - (u * mesh.cols).toInt()
+                val localV = w * mesh.rows - (w * mesh.rows).toInt()
+                assertTrue("$die local u $localU", localU > 0.05f && localU < 0.95f)
+                assertTrue("$die local v $localV", localV > 0.05f && localV < 0.95f)
+            }
+        }
+    }
+
+    @Test
+    fun faceUvsMatchMeshUvsAndEncloseTheNumeral() {
+        for (die in Die.entries) {
+            val mesh = DieMeshBuilder.build(die)
+            assertEquals("$die face uv groups", mesh.faceCount, mesh.faceUvs.size)
+            val faceKeys = mesh.facePoints.map { corners ->
+                corners.map { point -> pointKey(point) }.toSet()
+            }
+            for (face in 0 until mesh.faceCount) {
+                val corners = mesh.faceUvs[face]
+                assertEquals(
+                    "$die face $face corner count",
+                    DieAtlas.cornerCount(mesh.faceKinds[face]),
+                    corners.size,
+                )
+                for (corner in corners) {
+                    assertTrue("$die face $face uv x ${corner[0]}", corner[0] > 0.13f && corner[0] < 0.87f)
+                    assertTrue("$die face $face uv y ${corner[1]}", corner[1] > 0.13f && corner[1] < 0.87f)
+                }
+                assertTrue(
+                    "$die face $face numeral outside polygon",
+                    projectedInside(corners, 0.5f, 0.5f),
+                )
+            }
+            for (tri in 0 until mesh.indices.size / 3) {
+                val offsets = (0 until 3).map { tri * 3 + it }
+                val keys = offsets.map { vertexKey(mesh, it) }
+                val face = faceKeys.indexOfFirst { keys.all(it::contains) }
+                assertTrue("$die tri $tri belongs to no face", face >= 0)
+                for (corner in 0 until 3) {
+                    val localIndex = mesh.facePoints[face].indexOfFirst {
+                        pointKey(it) == keys[corner]
+                    }
+                    assertTrue("$die tri $tri corner $localIndex", localIndex >= 0)
+                    val local = mesh.faceUvs[face][localIndex]
+                    assertEquals(
+                        "$die tri $tri uv u",
+                        (face % mesh.cols + local[0]) / mesh.cols,
+                        mesh.uvs[offsets[corner] * 2],
+                        1e-5f,
+                    )
+                    assertEquals(
+                        "$die tri $tri uv v",
+                        (face / mesh.cols + local[1]) / mesh.rows,
+                        mesh.uvs[offsets[corner] * 2 + 1],
+                        1e-5f,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun everyFaceGlyphBasisIsRightHanded() {
+        for (die in Die.entries) {
+            val mesh = DieMeshBuilder.build(die)
+            assertEquals("$die glyph up count", mesh.faceCount, mesh.faceUps.size)
+            for (face in 0 until mesh.faceCount) {
+                val corners = mesh.facePoints[face]
+                val normal = PitTransform.normalizeDirection(
+                    PitTransform.cross(sub(corners[1], corners[0]), sub(corners[2], corners[0])),
+                )
+                val up = mesh.faceUps[face]
+                assertEquals("$die face $face up length", 1f, norm(up), 1e-4f)
+                assertTrue("$die face $face up perpendicular", kotlin.math.abs(dot(up, normal)) < 1e-4f)
+                val right = PitTransform.normalizeDirection(
+                    floatArrayOf(
+                        up[1] * normal[2] - up[2] * normal[1],
+                        up[2] * normal[0] - up[0] * normal[2],
+                        up[0] * normal[1] - up[1] * normal[0],
+                    ),
+                )
+                val handedness = dot(
+                    floatArrayOf(
+                        right[1] * up[2] - right[2] * up[1],
+                        right[2] * up[0] - right[0] * up[2],
+                        right[0] * up[1] - right[1] * up[0],
+                    ),
+                    normal,
+                )
+                assertTrue("$die face $face handedness=$handedness", handedness > 0.99f)
+                val center = centroidOf(corners)
+                for (corner in corners.indices) {
+                    val offset = sub(corners[corner], center)
+                    val uLocal = mesh.faceUvs[face][corner][0]
+                    val vLocal = mesh.faceUvs[face][corner][1]
+                    assertTrue(
+                        "$die face $face corner $corner u direction",
+                        (uLocal - 0.5f) * dot(offset, right) >= -1e-5f,
+                    )
+                    assertTrue(
+                        "$die face $face corner $corner v direction",
+                        (vLocal - 0.5f) * dot(offset, up) <= 1e-5f,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun everyTriangleUvWindingIsConsistentAndUnMirrored() {
+        for (die in Die.entries) {
+            val mesh = DieMeshBuilder.build(die)
+            var expected = 0f
+            for (tri in 0 until mesh.indices.size / 3) {
+                val base = tri * 3
+                val u0 = mesh.uvs[base * 2]
+                val v0 = mesh.uvs[base * 2 + 1]
+                val u1 = mesh.uvs[(base + 1) * 2]
+                val v1 = mesh.uvs[(base + 1) * 2 + 1]
+                val u2 = mesh.uvs[(base + 2) * 2]
+                val v2 = mesh.uvs[(base + 2) * 2 + 1]
+                val uvCross = (u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)
+                assertTrue("$die tri $tri degenerate uv", kotlin.math.abs(uvCross) > 1e-9f)
+                if (expected == 0f) expected = kotlin.math.sign(uvCross)
+                assertEquals("$die tri $tri uv winding", expected, kotlin.math.sign(uvCross))
+            }
+            assertEquals("$die canvas v increases downward", -1f, expected)
+        }
+    }
+
+    @Test
     fun filamentMatrixUsesColumnMajorWithTranslationInTheLastColumn() {
         val q = PitTransform.axisAngle(floatArrayOf(0.3f, 0.8f, 0.5f), 1.1f)
         val v = floatArrayOf(0.4f, -0.7f, 0.2f)
@@ -460,6 +665,37 @@ class DieMeshTest {
         mesh.positions[index * 3 + 1],
         mesh.positions[index * 3 + 2],
     )
+
+    private fun vertexKey(mesh: DieMesh, index: Int): String = buildString {
+        append((mesh.positions[index * 3] * 10000f).roundToInt())
+        append(',')
+        append((mesh.positions[index * 3 + 1] * 10000f).roundToInt())
+        append(',')
+        append((mesh.positions[index * 3 + 2] * 10000f).roundToInt())
+    }
+
+    private fun pointKey(point: FloatArray): String = buildString {
+        append((point[0] * 10000f).roundToInt())
+        append(',')
+        append((point[1] * 10000f).roundToInt())
+        append(',')
+        append((point[2] * 10000f).roundToInt())
+    }
+
+    private fun projectedInside(polygon: List<FloatArray>, x: Float, y: Float): Boolean {
+        var positive = 0
+        var negative = 0
+        for (i in polygon.indices) {
+            val j = (i + 1) % polygon.size
+            val ax = polygon[i][0]
+            val ay = polygon[i][1]
+            val bx = polygon[j][0]
+            val by = polygon[j][1]
+            val cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+            if (cross > 0f) positive++ else if (cross < 0f) negative++
+        }
+        return positive == 0 || negative == 0
+    }
 
     private fun decodeQuaternionNormal(q: FloatArray): FloatArray = floatArrayOf(
         2f * (q[0] * q[2] + q[1] * q[3]),

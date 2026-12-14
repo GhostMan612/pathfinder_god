@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from app.config import settings
-from app.db.connect import connect as connect_db
+from app.db.connect import open_db
 
 HOMEBREW_DDL = """
 CREATE TABLE IF NOT EXISTS homebrew_entities (
@@ -69,7 +70,7 @@ def ensure_homebrew_schema(target: sqlite3.Connection | Path | str | None = None
         return
     path = Path(target) if target is not None else Path(settings.data_dir) / "campaign.db"
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = connect_db(path)
+    conn = open_db(path)
     try:
         conn.executescript(HOMEBREW_DDL)
         conn.commit()
@@ -102,8 +103,7 @@ class HomebrewRepository:
 
     @contextmanager
     def _connection(self):
-        conn = connect_db(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
+        conn = open_db(self.db_path)
         try:
             yield conn
             conn.commit()

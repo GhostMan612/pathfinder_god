@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.db.connect import connect as connect_db
+from app.db.connect import open_db
 
 logger = logging.getLogger(__name__)
 
@@ -242,12 +243,11 @@ def export_campaign_db(repo: Any, campaign_id: int) -> bytes:
 
 
 def _load_export(path: str) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
-    # Read-only: an export file is never written here, and a read-only open
-    # cannot flip the file's persistent journal mode. A missing file raises
-    # OperationalError on a read-only open (a plain connect would create an
-    # empty file instead), and a non-database file raises DatabaseError as
-    # soon as the helper's first PRAGMA reads its header — both are
-    # converted to PortabilityError here to keep the clean 400 the
+    # The file came from a client (WO-08): open it read-only, and with
+    # trusted_schema off below so views and triggers in it cannot call SQL
+    # functions with side effects while we read. A read-only open of a
+    # missing file raises instead of creating an empty one; that and a
+    # non-database file both become PortabilityError, the clean 400 the
     # callers promise.
     try:
         conn = connect_db(path, read_only=True)
@@ -255,6 +255,10 @@ def _load_export(path: str) -> tuple[dict[str, Any], dict[str, list[dict[str, An
         raise PortabilityError(f"not a valid SQLite file: {exc}") from exc
     conn.row_factory = sqlite3.Row
     try:
+        try:
+            conn.execute("PRAGMA trusted_schema=OFF")
+        except sqlite3.DatabaseError as exc:
+            raise PortabilityError(f"not a valid SQLite file: {exc}") from exc
         try:
             integrity = conn.execute("PRAGMA integrity_check").fetchone()
         except sqlite3.DatabaseError as exc:
@@ -405,7 +409,7 @@ def import_campaign_db(
     campaign, rows = _load_export(source_path)
     source_id = int(campaign["id"])
 
-    with closing(connect_db(repo.db_path)) as dest:
+    with closing(open_db(repo.db_path)) as dest:
         dest.row_factory = sqlite3.Row
         if replace_existing:
             dest.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
@@ -794,7 +798,7 @@ def import_character_db(
     old_npc_id = npc.get("id") if npc is not None else None
 
     try:
-        with closing(connect_db(repo.db_path)) as dest:
+        with closing(open_db(repo.db_path)) as dest:
             dest.row_factory = sqlite3.Row
             conflict = dest.execute(
                 "SELECT 1 FROM party_members WHERE campaign_id = ? AND name = ? "

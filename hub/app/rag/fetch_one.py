@@ -16,29 +16,50 @@ intervals, backoff). One term = a handful of requests, far under limits.
 """
 from __future__ import annotations
 
+import functools
 import html
+import importlib.util
 import logging
 import re
 import sqlite3
 import sys
 from pathlib import Path
+from types import ModuleType
 from urllib.parse import quote, unquote
 
 import anyio
 
 logger = logging.getLogger(__name__)
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-try:
-    from fleet import DomainLimiter, FetchError
-    from fleet import fetch as fleet_fetch
-except Exception:  # fleet unavailable (tests without aiohttp) — caller degrades
-    DomainLimiter = None  # type: ignore
-    FetchError = Exception  # type: ignore
-    fleet_fetch = None  # type: ignore
-
 from app.config import get_settings
 from app.db.connect import connect as connect_db
+
+# WO-11: scripts/fleet.py is loaded from its resolved path when a fetch
+# first needs it. Importing this module used to put scripts/ at the front of
+# sys.path for the whole process.
+FLEET_PATH = Path(__file__).resolve().parents[2] / "scripts" / "fleet.py"
+_FLEET_MODULE_NAME = "pathfinder_god_fleet"
+
+
+@functools.lru_cache(maxsize=1)
+def _fleet() -> ModuleType | None:
+    """The shared fleet transport, or None when it can't load (no aiohttp)."""
+    try:
+        spec = importlib.util.spec_from_file_location(_FLEET_MODULE_NAME, FLEET_PATH)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        # Dataclasses look their module up in sys.modules while executing.
+        sys.modules[_FLEET_MODULE_NAME] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(_FLEET_MODULE_NAME, None)
+            raise
+        return module
+    except Exception:  # fleet unavailable (tests without aiohttp) — caller degrades
+        logger.debug("fleet transport unavailable", exc_info=True)
+        return None
 
 AON1E_SEARCH = "https://www.aonprd.com/Search.aspx?query="
 PRD_SPELL = "https://paizo.com/pathfinderRPG/prd/coreRulebook/spells/"
@@ -158,7 +179,11 @@ def _category_for(page: str) -> str:
 async def _fetch_1e(term: str, db: str) -> dict | None:
     import aiohttp
 
-    limiter = DomainLimiter() if DomainLimiter else None
+    fleet = _fleet()
+    if fleet is None:
+        return None
+    fleet_fetch = fleet.fetch
+    limiter = fleet.DomainLimiter()
     async with aiohttp.ClientSession() as session:
         search_html = await fleet_fetch(
             session, AON1E_SEARCH + quote(term), limiter=limiter)
@@ -202,7 +227,11 @@ async def _fetch_prd_spell(term: str, db: str) -> dict | None:
     slug = _prd_slug(term)
     if not slug:
         return None
-    limiter = DomainLimiter() if DomainLimiter else None
+    fleet = _fleet()
+    if fleet is None:
+        return None
+    fleet_fetch = fleet.fetch
+    limiter = fleet.DomainLimiter()
     async with aiohttp.ClientSession() as session:
         try:
             html = await fleet_fetch(session, PRD_SPELL + slug + ".html", limiter=limiter)
@@ -231,7 +260,7 @@ async def _fetch_prd_spell(term: str, db: str) -> dict | None:
 async def fetch_one(term: str, edition: str = "1e") -> dict | None:
     """Fetch one missing term into the DB. Returns the row or None."""
     term = (term or "").strip()
-    if not term or fleet_fetch is None:
+    if not term or _fleet() is None:
         return None
     db = _db_path()
     if db is None:

@@ -1,6 +1,12 @@
 # As Above, So Below. As Within, So Without.
 # The Future Dictates the Past and the Past is Always Present.
 
+import hashlib
+import json
+import struct
+
+from app.rag._fts import build_match_query
+
 from .base import *
 
 

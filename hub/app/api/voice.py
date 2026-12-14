@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import base64 as _b64
+import logging
 import os
 import tempfile
+import threading
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
 
@@ -33,6 +36,8 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import BaseModel, Field
+
+from app.api.security import ws_access_ok
 
 try:  # optional ASR
     from faster_whisper import WhisperModel
@@ -80,9 +85,17 @@ try:  # optional TTS
 except Exception:  # pragma: no cover - import-level guard
     _TTS = False
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/voice", tags=["voice"])
 
 _ASR_MODEL = None
+# WO-07 (audit L5): two first requests used to race and load Whisper twice.
+_ASR_MODEL_LOCK = threading.Lock()
+# The OS speech engine is not safe to drive from several threads at once, so
+# every synthesis goes through this one worker. No thread starts until the
+# first /voice/speak call.
+_TTS_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pfgod-tts")
 _ASR_SIZE = os.environ.get("PFGOD_ASR_MODEL", "tiny")
 
 # Ceilings for the ASR websocket. Without these a client could stream base64
@@ -179,33 +192,13 @@ class LocalAgreementState:
         return text, confirmed_text, unstable_text
 
 
-def _ws_authorized(websocket: WebSocket) -> bool:
-    """Websocket auth, enforced only when a key is actually configured.
-
-    get_current_user is an HTTP Depends helper and cannot be reused here, and
-    the hub is a local-only app whose Command Center and Spoke clients send no
-    credentials at all. Gating unconditionally would break both of them on a
-    default install (api_key_sha256 is ""), so this enforces when configured
-    and stays open when the operator has deliberately chosen keyless LAN.
-    """
-    from app.config import get_settings
-
-    expected = (get_settings().api_key_sha256 or "").strip()
-    if not expected:
-        return True
-    from app.api.security import verify_api_key
-
-    key = websocket.headers.get("X-API-Key") or websocket.query_params.get("api_key") or ""
-    auth = websocket.headers.get("Authorization") or ""
-    if not key and auth.lower().startswith("bearer "):
-        key = auth[7:].strip()
-    return bool(key) and verify_api_key(key, expected)
-
-
 def _get_model():
+    """Load Whisper on first use, once. Never at import time."""
     global _ASR_MODEL
     if _ASR_MODEL is None:
-        _ASR_MODEL = WhisperModel(_ASR_SIZE, device="cpu", compute_type="int8")
+        with _ASR_MODEL_LOCK:
+            if _ASR_MODEL is None:
+                _ASR_MODEL = WhisperModel(_ASR_SIZE, device="cpu", compute_type="int8")
     return _ASR_MODEL
 
 
@@ -216,19 +209,32 @@ class TranscribeResponse(BaseModel):
 
 
 def _transcribe_pcm(pcm: bytes) -> str:
-    """Run transcription on an int16 mono 16 kHz PCM block."""
+    """Run transcription on an int16 mono 16 kHz PCM block.
+
+    A failing model raises (after one log line) instead of returning "": an
+    empty transcript looked exactly like silence, so a broken install was
+    invisible to the player and to the operator.
+    """
     if not _FASTER:
         return ""
-    try:
-        import numpy as np
+    import numpy as np
 
-        arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        if len(arr) < 4000:
-            return ""
+    arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    if len(arr) < 4000:
+        return ""
+    try:
         segments, _ = _get_model().transcribe(arr, beam_size=1)
         return "".join(seg.text for seg in segments).strip()
     except Exception:
-        return ""
+        logger.exception("speech transcription failed")
+        raise
+
+
+_ASR_ERROR_FRAME = {
+    "type": "error",
+    "code": "transcription_unavailable",
+    "message": "Transcription is unavailable.",
+}
 
 
 @router.websocket("/asr-stream")
@@ -251,7 +257,7 @@ async def asr_stream(websocket: WebSocket) -> None:
     `type` and `text` keep their original shape; `confirmed`/`unstable` are
     additive so older clients are unaffected.
     """
-    if not _ws_authorized(websocket):
+    if not ws_access_ok(websocket):
         await websocket.close(code=1008, reason="authentication required")
         return
 
@@ -291,7 +297,11 @@ async def asr_stream(websocket: WebSocket) -> None:
                     # Whisper is seconds-scale on this CPU. Running it inline
                     # froze /health, /ask and every other socket for the whole
                     # decode, so it goes to the worker threadpool.
-                    raw = await anyio.to_thread.run_sync(_transcribe_pcm, bytes(buf))
+                    try:
+                        raw = await anyio.to_thread.run_sync(_transcribe_pcm, bytes(buf))
+                    except Exception:
+                        await websocket.send_json(_ASR_ERROR_FRAME)
+                        break
                     text, confirmed, unstable = agreement.update(raw)
                     await websocket.send_json(
                         {
@@ -306,7 +316,11 @@ async def asr_stream(websocket: WebSocket) -> None:
                 # Final pass over whatever audio is still buffered, folded
                 # through the same agreement state so the committed prefix is
                 # not lost just because the tail moved.
-                raw = await anyio.to_thread.run_sync(_transcribe_pcm, bytes(buf))
+                try:
+                    raw = await anyio.to_thread.run_sync(_transcribe_pcm, bytes(buf))
+                except Exception:
+                    await websocket.send_json(_ASR_ERROR_FRAME)
+                    break
                 text, _confirmed, _unstable = agreement.update(raw)
                 await websocket.send_json({"type": "final", "text": text.strip()})
                 buf.clear()
@@ -374,7 +388,12 @@ async def transcribe(file: Annotated[UploadFile, File()]) -> TranscribeResponse:
     suffix = Path(file.filename or "audio.wav").suffix or ".wav"
     # Whisper plus the WAV decode are CPU-bound and block for seconds on this
     # laptop; keep them off the event loop.
-    return await anyio.to_thread.run_sync(_transcribe_file, data, suffix)
+    try:
+        return await anyio.to_thread.run_sync(_transcribe_file, data, suffix)
+    except Exception:
+        # Log the cause here; the client gets a plain 503, never the traceback.
+        logger.exception("speech transcription failed")
+        raise HTTPException(status_code=503, detail="transcription unavailable") from None
 
 
 class SpeakRequest(BaseModel):
@@ -414,5 +433,6 @@ async def speak(req: SpeakRequest) -> Response:
     # runAndWait() blocks on the OS speech engine; the Command Center calls this
     # once per sentence, so an inline call stalled the loop dozens of times per
     # chat reply.
-    wav = await anyio.to_thread.run_sync(_synthesize, req.text, req.voice)
+    loop = asyncio.get_running_loop()
+    wav = await loop.run_in_executor(_TTS_EXECUTOR, _synthesize, req.text, req.voice)
     return Response(content=wav, media_type="audio/wav")

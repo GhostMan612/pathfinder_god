@@ -58,16 +58,16 @@ fallback (Ollama → raw excerpts). The two halves share almost no logic beyond 
 ## The rules-database problem
 
 - The `.db` files live **only on the laptop**, are **git-ignored**, and are **never** committed
-  to git. The phone carries its own copy: the ~19MB device extract of the 58MB FTS5 database
+  to git. The phone carries its own copy: the ~19MB device asset of the 58MB FTS5 database
   (44,620 rows) ships inside the APK via Git LFS at
-  `spoke_kt/app/src/main/assets/rules/pathfinder_rag.db` and is copied into app storage on
-  first use, then opened read-only.
-- **Extraction:** `DatabaseAssetManager.ensureExtracted` (Kotlin, on `Dispatchers.IO`) copies
-  the asset to a temp file, `renameTo`s it into `context.getDatabasePath("pathfinder_rag.db")`,
-  and drops a `pathfinder_rag.db.v2` marker. There is **no gzip and no Dart isolate** in this
-  path: the asset is a **raw `.db`** because AGP decompresses `.gz` assets at build time and
-  renames the entry, which would break the runtime open path. Play Asset Delivery
-  `install-time` raw pack remains the Play Store option (future).
+  `spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin` (gzipped v2 spoke-profile
+  build) and is gunzipped into app storage on first use, then opened read-only.
+- **Extraction:** `DatabaseAssetManager.ensureExtracted` (Kotlin, on `Dispatchers.IO`) streams
+  the asset through `GZIPInputStream` to a temp file, `renameTo`s it into
+  `context.getDatabasePath("pathfinder_rag.db")`, and drops a `pathfinder_rag.db.v4` marker
+  (`BUNDLE_VERSION` 4). The `.bin` extension is deliberate: AGP decompresses `.gz` assets
+  at build time and renames the entry, which would break the runtime open path. Play Asset
+  Delivery `install-time` raw pack remains the Play Store option (future).
 - Git tracks the *builder scripts* (`hub/scripts/`) + the schema doc, so the databases are
   reproducible without ever committing 500MB.
 - If you need to move them between machines: a GitHub **Release asset** or **Google Drive** —
@@ -79,7 +79,7 @@ fallback (Ollama → raw excerpts). The two halves share almost no logic beyond 
 
 | Need | Tier 1 (always) | Tier 2 (hub online) |
 |---|---|---|
-| Rules lookup | Bundled FTS5 DB (`RulesDatabase` over `NgaSQLiteOpenHelperFactory`, 250 ms debounced query) | Hub `/rules/search` fallback |
+| Rules lookup | Bundled FTS5 DB (`RulesDatabase` over `NgaSQLiteOpenHelperFactory`, 250 ms debounced query) — lexical-only on device; no vec0/vector search is wired on the spoke, so on-device "hybrid search" is lexical-only until vec0 is wired | Hub `/rules/search` fallback |
 | Generation (PCs/NPCs/campaigns/maps) | — | Hub `/generate/*` + `/stream`, with `retrying` frames and history rehydration |
 | Dice | Full PF2e engine (degrees, exploding `d6!!`, `kh`/`kl`, advantage) + spring Compose canvas or the Filament 3D pit | — |
 | Character / campaign state | Room v3 (`AppDatabase`), vaults and journal | Summary generation needs the hub |

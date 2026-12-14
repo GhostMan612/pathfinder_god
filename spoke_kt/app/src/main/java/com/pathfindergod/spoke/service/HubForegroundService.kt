@@ -22,18 +22,14 @@ import com.pathfindergod.spoke.data.local.AppPreferences
 import com.pathfindergod.spoke.data.network.HubAuthenticationException
 import com.pathfindergod.spoke.data.network.HubEndpoint
 import com.pathfindergod.spoke.data.network.HubWebSocketClient
-import com.pathfindergod.spoke.data.network.StreamEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
@@ -147,13 +143,16 @@ class HubForegroundService : Service() {
                     // The Hub only speaks after receiving a query, so the link
                     // needs one. Reconnecting re-sends it, which is what makes
                     // the documented sleep/resume recovery actually work.
-                    client.stream(streamUrl, currentQuery, edition = DEFAULT_EDITION).collect { event ->
+                    // The stream is held open only to keep the link (and the
+                    // reconnect/backoff state machine) alive; its events were
+                    // previously re-emitted on a flow nothing collected, so
+                    // they are intentionally not forwarded anywhere.
+                    client.stream(streamUrl, currentQuery, edition = DEFAULT_EDITION).collect {
                         if (first) {
                             first = false
                             backoff = INITIAL_BACKOFF_MS
                             _status.value = HubConnectionStatus.CONNECTED
                         }
-                        _events.emit(event)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -198,8 +197,5 @@ class HubForegroundService : Service() {
         private val _status =
             MutableStateFlow(HubConnectionStatus.DISCONNECTED)
         val status: StateFlow<HubConnectionStatus> = _status.asStateFlow()
-
-        private val _events = MutableSharedFlow<StreamEvent>(extraBufferCapacity = 64)
-        val events: SharedFlow<StreamEvent> = _events.asSharedFlow()
     }
 }

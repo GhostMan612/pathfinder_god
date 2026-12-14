@@ -134,8 +134,12 @@ async function runTurn(campaignId, action) {
   log('> ' + action, 'log-narration');
   startNarration();
 
+  // WO-10: the page's CSRF token (data-csrf) must match the pf_face_csrf
+  // cookie, or the hub refuses the turn.
+  const csrf = (form && form.dataset.csrf) || '';
   const url = `/play/turn/stream?campaign_id=${encodeURIComponent(campaignId)}`
-    + `&action=${encodeURIComponent(action)}&actor=player`;
+    + `&action=${encodeURIComponent(action)}&actor=player`
+    + `&csrf=${encodeURIComponent(csrf)}`;
 
   try {
     const response = await fetch(url, {

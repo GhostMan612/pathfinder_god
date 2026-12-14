@@ -15,6 +15,7 @@ import com.pathfindergod.spoke.data.network.HubApi
 import com.pathfindergod.spoke.data.repository.MapRepository
 import com.pathfindergod.spoke.ui.strings.UiText
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +67,8 @@ class MapViewModel(
                         error = UiText.Resource(R.string.map_forge_empty),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _state.value = _state.value.copy(
                     error = UiText.Resource(R.string.map_conjure_failed),

@@ -53,6 +53,10 @@ def backup_once(db_path: Path, out_dir: Path) -> Path:
             dst = sqlite3.connect(str(target))
             try:
                 src.backup(dst)
+                # The hub runs campaign.db in WAL mode (WO-09) and the backup
+                # API copies that header flag. Switch the snapshot back to a
+                # rollback journal so it is one self-contained file.
+                dst.execute("PRAGMA journal_mode=DELETE").fetchone()
             finally:
                 dst.close()
         finally:

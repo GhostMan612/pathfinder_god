@@ -187,6 +187,18 @@ async def test_active_encounter_scene_found_past_two_hundred(
     assert scene == active_scene
 
 
+async def test_missing_location_falls_back_to_unknown_location(
+    tmp_path: Path,
+) -> None:
+    repo, campaign, _town, _loop = _setup(tmp_path)
+
+    scene = stage_scene_for_location(repo, campaign.id, 9999)
+
+    assert scene is not None
+    assert scene["zones"][0]["name"] == "Unknown Location"
+    assert "SAMPLE LOCATION" not in json.dumps(scene)
+
+
 async def test_no_scene_generation_is_deterministic(tmp_path: Path) -> None:
     repo, campaign, town, _loop = _setup(tmp_path)
 

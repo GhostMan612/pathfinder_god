@@ -195,6 +195,57 @@ object DieAtlas {
         return pixels
     }
 
+    fun bevelNormals(mesh: DieMesh, grid: DieAtlasGrid): IntArray {
+        val pixels = IntArray(grid.width * grid.height) { flatNormal() }
+        for (face in 0 until mesh.faceCount) {
+            val corners = mesh.faceUvs[face]
+            val count = corners.size
+            val left = grid.colOf(face) * grid.tile
+            val top = grid.rowOf(face) * grid.tile
+            for (py in top until top + grid.tile) {
+                for (px in left until left + grid.tile) {
+                    val fx = (px - left + 0.5f) / grid.tile
+                    val fy = (py - top + 0.5f) / grid.tile
+                    var best = Float.MAX_VALUE
+                    var bx = 0f
+                    var by = 0f
+                    for (i in 0 until count) {
+                        val j = (i + 1) % count
+                        val ax = corners[i][0]
+                        val ay = corners[i][1]
+                        val ex = corners[j][0] - ax
+                        val ey = corners[j][1] - ay
+                        val len = ex * ex + ey * ey
+                        val raw = if (len < 1e-12f) {
+                            0f
+                        } else {
+                            ((fx - ax) * ex + (fy - ay) * ey) / len
+                        }
+                        val t = raw.coerceIn(0f, 1f)
+                        val qx = fx - (ax + ex * t)
+                        val qy = fy - (ay + ey * t)
+                        val d2 = qx * qx + qy * qy
+                        if (d2 < best) {
+                            best = d2
+                            bx = qx
+                            by = qy
+                        }
+                    }
+                    val d = sqrt(best)
+                    if (d < 1e-5f) continue
+                    if (d > BEVEL_BAND) continue
+                    val falloff = (1f - d / BEVEL_BAND).coerceIn(0f, 1f)
+                    if (falloff <= 0f) continue
+                    pixels[py * grid.width + px] = encodeNormal(
+                        -bx / d * BEVEL_STRENGTH * falloff,
+                        by / d * BEVEL_STRENGTH * falloff,
+                    )
+                }
+            }
+        }
+        return pixels
+    }
+
     fun feltPixels(size: Int): IntArray {
         val pixels = IntArray(size * size)
         val base = 0xFF1B3A2A.toInt()

@@ -18,9 +18,6 @@ class MapRepository(
     fun observeMaps(): Flow<List<MapEntity>> =
         db.mapDao().observeAll()
 
-    suspend fun getMaps(): List<MapEntity> =
-        db.mapDao().getAll()
-
     suspend fun saveMap(
         id: String,
         prompt: String,

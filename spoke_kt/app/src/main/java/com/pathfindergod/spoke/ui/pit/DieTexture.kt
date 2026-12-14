@@ -34,7 +34,7 @@ object DieTexture {
     )
 
     fun normalLevels(mesh: DieMesh): List<AtlasLevel> = pyramid(
-        DieAtlas.bevelNormals(mesh.faceCount, mesh.faceKinds, atlasGrid(mesh)),
+        DieAtlas.bevelNormals(mesh, atlasGrid(mesh)),
         mesh.cols * DieAtlas.TILE,
         mesh.rows * DieAtlas.TILE,
         false,
@@ -77,34 +77,37 @@ object DieTexture {
             }
             val glyph = Paint().apply {
                 color = INK
-                textSize = tile * 0.42f
+                textSize = tile * 0.24f
                 textAlign = Paint.Align.CENTER
                 isAntiAlias = true
                 typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             }
+            val glyphMetrics = glyph.fontMetrics
+            val glyphCenter = -(glyphMetrics.ascent + glyphMetrics.descent) / 2f
             for (face in 0 until mesh.faceCount) {
                 val cell = grid.tileOf(face)
                 val left = cell.left.toFloat()
                 val top = cell.top.toFloat()
                 fill.color = if (face % 2 == 0) PARCHMENT_A else PARCHMENT_B
                 canvas.drawRect(left, top, left + tile, top + tile, fill)
-                val kind = mesh.faceKinds[face]
-                val corners = DieAtlas.cornerCount(kind)
                 val path = Path()
-                for (corner in 0 until corners) {
-                    val (fx, fy) = DieMeshBuilder.tileCorner(kind, corner)
-                    val x = left + fx * tile
-                    val y = top + fy * tile
-                    if (corner == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                mesh.faceUvs[face].forEachIndexed { index, corner ->
+                    val x = left + corner[0] * tile
+                    val y = top + corner[1] * tile
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 path.close()
                 canvas.drawPath(path, edge)
+                canvas.save()
+                canvas.translate(left + tile / 2f, top + tile / 2f)
+                canvas.scale(1f, -1f)
                 canvas.drawText(
                     "${mesh.faceNumbers[face]}",
-                    left + tile / 2f,
-                    top + tile / 2f + tile * 0.15f,
+                    0f,
+                    glyphCenter,
                     glyph,
                 )
+                canvas.restore()
             }
             bitmap.getPixels(pixels, 0, grid.width, 0, 0, grid.width, grid.height)
         } finally {

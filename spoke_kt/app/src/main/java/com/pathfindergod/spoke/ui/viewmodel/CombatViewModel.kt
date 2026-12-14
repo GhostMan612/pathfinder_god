@@ -1,4 +1,4 @@
-﻿// ============================================================
+// ============================================================
 // As Above, So Below. As Within, So Without.
 // The Future Dictates the Past and the Past is Always Present.
 // ============================================================
@@ -13,6 +13,7 @@ import com.pathfindergod.spoke.data.network.EncounterMonster
 import com.pathfindergod.spoke.data.repository.EncounterRepository
 import com.pathfindergod.spoke.ui.dice.DiceEngine
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,21 +90,6 @@ class CombatViewModel(
             ?.takeIf { it >= 0 }
             ?: current.activeIndex.coerceIn(0, (sorted.size - 1).coerceAtLeast(0))
         publish(current.copy(combatants = sorted, activeIndex = index))
-    }
-
-    fun removeCombatant(id: String) {
-        val current = _state.value
-        val activeId = current.combatants.getOrNull(current.activeIndex)?.id
-        val remaining = current.combatants.filterNot { it.id == id }
-        // Removing anyone above the active combatant shifts the list left, so
-        // clamping the old index would pass the turn to the wrong creature.
-        val index = if (activeId == null) {
-            0
-        } else {
-            remaining.indexOfFirst { it.id == activeId }.takeIf { it >= 0 }
-                ?: current.activeIndex.coerceIn(0, (remaining.size - 1).coerceAtLeast(0))
-        }
-        publish(current.copy(combatants = remaining, activeIndex = index))
     }
 
     fun updateHp(id: String, delta: Int) {
@@ -198,14 +184,12 @@ class CombatViewModel(
         return kept
     }
 
-    fun clearEncounter() {
-        publish(CombatUiState())
-    }
-
     fun loadEncounter(id: String) {
         viewModelScope.launch {
             val target = try {
                 encounters.getEncounters().firstOrNull { it.id == id }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             } ?: return@launch

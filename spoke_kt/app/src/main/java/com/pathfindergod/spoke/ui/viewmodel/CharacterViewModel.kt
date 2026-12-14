@@ -150,6 +150,8 @@ class CharacterViewModel(
                         ?.let { UiText.Message(it) }
                         ?: UiText.Resource(R.string.character_forge_rejected)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 error = UiText.Resource(R.string.character_forge_failed)
             }
@@ -178,8 +180,6 @@ class CharacterViewModel(
         }
     }
 
-    suspend fun localCount(): Int = repository.characterCount()
-
     fun selectCampaign(campaignId: Int) {
         if (campaignId < 1) return
         syncHubContext()
@@ -204,10 +204,6 @@ class CharacterViewModel(
         } else if (nextSelected != _state.value.selectedCampaignId) {
             _state.value = _state.value.copy(selectedCampaignId = nextSelected)
         }
-    }
-
-    fun refreshSelectedCampaignFromPrefs() {
-        syncHubContext()
     }
 
     fun loadHubCampaigns() {

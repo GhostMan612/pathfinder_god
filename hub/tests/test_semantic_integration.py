@@ -265,8 +265,8 @@ def test_citation_projection_fidelity_under_hybrid():
     assert sources[1]["source_book"] == "Unknown Source"
 
 
-def test_rules_search_endpoint_with_semantic_enabled(client):
-    response = client.get("/rules/search?q=flanking&edition=2e&limit=3")
+def test_rules_search_endpoint_with_semantic_enabled(authenticated_client):
+    response = authenticated_client.get("/rules/search?q=flanking&edition=2e&limit=3")
     assert response.status_code == 200
     data = response.json()
     assert data["query"] == "flanking"
@@ -275,8 +275,8 @@ def test_rules_search_endpoint_with_semantic_enabled(client):
     assert "source_book" in data["results"][0]
 
 
-def test_ask_endpoint_with_semantic_enabled(client):
-    response = client.post("/ask", json={"query": "flanking", "edition": "2e"})
+def test_ask_endpoint_with_semantic_enabled(authenticated_client):
+    response = authenticated_client.post("/ask", json={"query": "flanking", "edition": "2e"})
     assert response.status_code == 200
     data = response.json()
     assert "answer" in data

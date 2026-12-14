@@ -1,5 +1,7 @@
 <!-- As Above, So Below. As Within, So Without. The Future Dictates the Past and the Past is Always Present. -->
 # AGENTS.md — Pathfinder God
+> Read order before touching code: `soul.md` → `intent.md` → `memory.md` → `brain.md` (repo-root cognitive files, 4-file protocol).
+
 
 ## Project Structure
 ```
@@ -53,6 +55,38 @@ $env:JAVA_HOME='C:\Users\612co\AppData\Local\Temp\opencode\jdk17\jdk-17.0.20.1+1
    // ============================================================
    ```
 
+## Portfolio Rules (merged from the skills-pack AGENTS.md, 7 Dec 2026)
+
+Only rules genuinely missing here and applicable to this repo were
+taken; the rest were considered and rejected (see the PR body).
+Each rule below is already consistent with current code — it locks
+in practice, it does not demand a refactor.
+
+7. **PowerShell 5.1** — every `.ps1` in this repo
+   (`tools/chain-watcher.ps1`, `spoke_kt/scripts/device-test.ps1`,
+   `tools/ollama/*.ps1`, `Start_PathfinderGod.ps1`) must run on
+   Windows PowerShell 5.1 (no PS 7-only `??` or `? :`). Save
+   `.ps1`/`.psm1` as UTF-8 with BOM; JSON/SSH configs as UTF-8
+   without BOM. Never mutate User/Machine registry `PATH` —
+   snapshot and restore verbatim in `Process` scope only.
+8. **Subprocesses: fixed argv, never `shell=True`** — spawn with a
+   `list[str]` command, `shell=False`, an explicit timeout on
+   every wait, and UTF-8 with `errors="replace"` on any output
+   handle. This is already how `tools/command_center/services.py`
+   `ManagedProcess` works; keep it that way. (`stdin=DEVNULL`
+   and an allowlisted env dict were NOT adopted: current code
+   copies `os.environ` and leaves stdin unset — changing that
+   is a code change, not a rule import.)
+9. **QA D15 run records** — one JSON file per QA run at
+   `docs/qa/runs/<date>_<sha>.json` (never a single accumulating
+   file), status `pass | fail | flaky | quarantined`. Decision
+   from PR #89, restated here as a standing agent rule.
+   (`docs/qa/` does not exist on main yet — the first QA run
+   creates it.)
+10. **Leak-scan test hygiene** — never commit a static secret
+    literal in a test; generate planted tokens dynamically.
+    Print only the first 4 characters of any finding.
+
 ## Session Workflow
 1. Read `blueprints/SESSION_HANDOFF.md` → `RULES.md` → `blueprints/CURRENT_STATE.md`
 2. Work from relevant `blueprints/blueprint-sections/BP-*.md`
@@ -62,11 +96,11 @@ $env:JAVA_HOME='C:\Users\612co\AppData\Local\Temp\opencode\jdk17\jdk-17.0.20.1+1
 - **Hub-Spoke**: Hub (laptop) does LLM + RAG + 500MB rules DB. Spoke (phone) is the 9-tab native client: dice, roster, ladder, vaults, journal, oracle.
 - **API Contract**: `shared/openapi.yaml` v0.1.0 — both sides build against this.
 - **Local-Only Fallback**: Ollama (local) → Raw FTS5 excerpts (always works). No cloud tiers.
-- **Rules DB**: FTS5 in `data/pathfinder_rag.db` (gitignored). Rebuild via `hub/scripts/rebuild_rags.py`; the device extract ships at `spoke_kt/app/src/main/assets/rules/pathfinder_rag.db` (Git LFS — raw `.db`, AGP decompresses `.gz` assets at build time so gzip must not be used)
+- **Rules DB**: FTS5 v2 in `data/pathfinder_rag_v2.db` (gitignored; `entities` + `rules_fts`, built by `hub/scripts/build_rag_v2.py`). Rebuild via `hub/scripts/rebuild_rags.py` (`--spoke` also re-gzips the device asset); the device asset ships at `spoke_kt/app/src/main/assets/rules/pathfinder_rag_rules.bin` (Git LFS — gzipped spoke-profile v2 build, gunzipped at runtime by `DatabaseAssetManager`). Legacy v1 `data/pathfinder_rag.db` is fallback-only.
 
 ## Native Lane (`spoke_kt/`)
 - **Separation**: every micro-agent (GM, encounter, loot, continuity, maps) runs on the Python Hub. Kotlin is strictly state-management (`ViewModel`/`StateFlow`) + rendering (Compose) — no LLM, no rules logic on-device beyond the bundled FTS5 read path.
-- **Contract is law**: `shared/openapi.yaml` (26 paths) — Retrofit endpoints and WS frames must match it byte-for-byte. Emulator → `http://10.0.2.2:8000`; real device → laptop LAN IP.
+- **Contract is law**: `shared/openapi.yaml` (58 paths) — Retrofit endpoints and WS frames must match it byte-for-byte. Emulator → `http://10.0.2.2:8000`; real device → laptop LAN IP.
 - **Local-only**: Hub LLM is Ollama (`127.0.0.1:11450`) → raw FTS5 excerpts. No cloud tiers, no API keys anywhere in the lane.
 - **Owner**: `.opencode/agent/native-dev.md` (AGP 9.0.1 + KSP 2.3.4 + Room 2.7.0, NGA sqlite-android for FTS5, Filament 1.76, compile 37 / target 34, min 26).
 - **Rendering**: Jetpack Compose for UI plus a real Filament 1.76 render surface for the 3D dice pit (`ui/pit/FilamentPit.kt`). No Unity/Godot. Game-feel comes from Compose canvas animation + SoundPool audio.
@@ -74,7 +108,7 @@ $env:JAVA_HOME='C:\Users\612co\AppData\Local\Temp\opencode\jdk17\jdk-17.0.20.1+1
 ## Current State
 - **Spoke**: 9-tab native app (Dice, God/loot, Hero, Rules, Combat, Encounter, Map, Campaign, Setup); `assembleDebug` green
 - **Offline Spoke**: rulebook asset bundled (19MB gz → FTS5 extract on first launch), dice engine + haptics/SFX, Room vaults — works with laptop off
-- **Hub**: Working service on :8000 (Ollama `phi4-mini`, FTS5 rules); `pytest hub/tests/` 107/107 green (hermetic harness)
+- **Hub**: Working service on :8000 (Ollama `phi4-mini`, FTS5 rules); `pytest hub/tests/` 730/730 green (hermetic harness)
 - **Native spoke_kt**: the client — Room 2.7/KSP + NGA FTS5 + Retrofit + Compose BOM 2024.10.01; FileProvider export; vault→tracker bridge
 - **Android identity**: applicationId/namespace `com.pathfindergod.spoke`, label "Pathfinder God", circular branded icons
 - **Command Center**: **Standalone exe** at `tools/command_center/dist/PathfinderGodCommandCenter.exe` (~48MB) — launches via `Start_CommandCenter.bat`, no venv required

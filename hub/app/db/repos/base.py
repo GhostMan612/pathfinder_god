@@ -7,26 +7,15 @@ Campaign Repository — SQLite CRUD + queries for Campaign & Continuity data.
 """
 
 import asyncio
-import hashlib
-import json
 import logging
 import sqlite3
-import struct
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, fields
-from pathlib import Path
+from dataclasses import dataclass, field
 
-from app.agents.encounter_state import (
-    TERMINAL_STATUSES,
-    validate_kind,
-    validate_status,
-    validate_transition,
-)
 from app.config import settings
-from app.db.connect import connect as connect_db
-from app.rag._fts import build_match_query
+from app.db.connect import open_db
 
 logger = logging.getLogger(__name__)
 
@@ -160,17 +149,6 @@ class Quest:
     rewards: list[dict]
     started_session: int | None
     completed_session: int | None
-
-
-@dataclass
-class Decision:
-    id: int
-    campaign_id: int
-    session_num: int
-    decision: str
-    context: str | None
-    consequences: list[str]
-    made_by: str | None
 
 
 @dataclass
@@ -339,12 +317,10 @@ class BaseRepository:
             # The outer transaction owns commit/rollback/close.
             yield active
             return
-        conn = connect_db(self.db_path)
-        conn.row_factory = sqlite3.Row
-        # foreign_keys is ON via connect_db (WAL + 5 PRAGMAs). SQLite
-        # ignores ON DELETE CASCADE unless foreign keys are enabled per
-        # connection. Without this, reset_campaign() deleted the campaigns row
-        # and left every child row orphaned.
+        # open_db sets WAL, busy_timeout and foreign_keys. SQLite ignores ON
+        # DELETE CASCADE unless foreign keys are enabled per connection;
+        # without it reset_campaign() left every child row orphaned.
+        conn = open_db(self.db_path)
         try:
             yield conn
             conn.commit()
@@ -369,12 +345,9 @@ class BaseRepository:
         if self._active_connection() is not None:
             yield
             return
-        conn = connect_db(self.db_path)
+        conn = open_db(self.db_path)
         token = None
         try:
-            conn.row_factory = sqlite3.Row
-            # foreign_keys is ON via connect_db; BEGIN IMMEDIATE must run
-            # after the PRAGMAs, before any statement opens the transaction.
             # Begin may fail (e.g. SQLITE_BUSY). Keep it inside finally so
             # the connection still closes when no transaction was started.
             conn.execute("BEGIN IMMEDIATE")

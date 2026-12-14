@@ -9,6 +9,7 @@ Provides liveness, readiness, and detailed health checks.
 """
 from __future__ import annotations
 
+import logging
 import platform
 import sys
 import time
@@ -24,7 +25,12 @@ from app.api.deps import get_repo
 from app.config import Settings, get_settings
 from app.db.repository import CampaignRepository
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["monitoring"])
+# Liveness and version only. main.py mounts `router` behind require_access
+# and this one without it, so a Docker healthcheck still works with a key set.
+public_router = APIRouter(tags=["monitoring"])
 
 
 # ─── Response Models ───
@@ -70,6 +76,16 @@ class DetailedHealthResponse(BaseModel):
     checks: dict[str, str]
 
 
+class VersionResponse(BaseModel):
+    version: str
+    environment: str
+    ollama_model: str
+    python_version: str
+    platform: str
+    build_date: str | None = None
+
+
+
 # ─── Global Metrics ───
 
 _start_time = time.time()
@@ -94,9 +110,8 @@ def get_metrics() -> dict:
     avg_response = _total_response_time / _request_count if _request_count > 0 else 0
     error_rate = _error_count / _request_count if _request_count > 0 else 0
     
-    process = psutil.Process()
-    mem = process.memory_info()
-    cpu = process.cpu_percent()
+    mem = _PROCESS.memory_info()
+    cpu = _PROCESS.cpu_percent(interval=None)
     disk = psutil.disk_usage('/')
     
     return {
@@ -126,7 +141,9 @@ async def check_database(repo: CampaignRepository) -> tuple[bool, str]:
         await anyio.to_thread.run_sync(_probe)
         return True, "ok"
     except Exception as e:
-        return False, str(e)
+        # The detail (often a filesystem path) goes to the log, not the client.
+        logger.warning("database check failed: %s", e)
+        return False, f"error ({type(e).__name__})"
 
 
 async def check_ollama(settings) -> tuple[bool, str]:
@@ -137,7 +154,28 @@ async def check_ollama(settings) -> tuple[bool, str]:
         await get_gateway().tags()
         return True, "ok"
     except Exception as e:
-        return False, str(e)
+        # httpx errors can carry the Ollama URL; keep it in the log only.
+        logger.warning("ollama check failed: %s", e)
+        return False, "unreachable"
+
+
+# /ready is a probe target: callers hit it every few seconds. One Ollama
+# round trip is reused for ready_cache_s (WO-08, audit M11).
+_ollama_probe_cache: dict[str, tuple[float, tuple[bool, str]]] = {}
+
+
+def reset_probe_cache() -> None:
+    _ollama_probe_cache.clear()
+
+
+async def check_ollama_cached(settings) -> tuple[bool, str]:
+    now = time.monotonic()
+    hit = _ollama_probe_cache.get("ollama")
+    if hit is not None and now - hit[0] < settings.ready_cache_s:
+        return hit[1]
+    result = await check_ollama(settings)
+    _ollama_probe_cache["ollama"] = (time.monotonic(), result)
+    return result
 
 
 async def check_rules_db(settings) -> tuple[bool, str]:
@@ -178,7 +216,43 @@ async def check_rules_db(settings) -> tuple[bool, str]:
             return False, "no readable rules database with a supported schema"
         return True, f"ok ({source})"
     except Exception as e:
-        return False, str(e)
+        logger.warning("rules database check failed: %s", e)
+        return False, f"error ({type(e).__name__})"
+
+
+async def check_semantic_sidecar(settings) -> tuple[bool, str]:
+    """Surface the semantic sidecar's vec state without failing readiness.
+
+    A degraded sidecar is fail-visible, not fatal: vector search is
+    unavailable and the RAG path falls back to lexical FTS5 by design, so the
+    service can still handle requests. This check reports the state in the
+    ``semantic_vec`` entry and never flips readiness to not_ready.
+    """
+    from app.rag.semantic_spine.store import SemanticStore
+
+    if not settings.semantic_enabled:
+        return True, "disabled"
+    index_path = settings.semantic_index_path
+    if not index_path.is_file():
+        return True, "absent; lexical fallback"
+    source = next((p for p in settings.db_paths if p.exists()), None)
+    if source is None:
+        return True, "no rules source; lexical fallback"
+
+    def _probe() -> dict:
+        return SemanticStore(index_path, source).status(deep=False)
+
+    try:
+        status = await anyio.to_thread.run_sync(_probe)
+    except Exception as e:
+        return True, f"unavailable ({type(e).__name__}); lexical fallback"
+    state = status.get("state", "unknown")
+    if state == "ready":
+        return True, "ok"
+    if state == "degraded":
+        reason = status.get("vec_reason", "sqlite-vec unavailable")
+        return True, f"degraded ({reason}); lexical fallback"
+    return True, f"{state}; lexical fallback"
 
 
 async def check_disk_space() -> tuple[bool, str]:
@@ -190,9 +264,22 @@ async def check_disk_space() -> tuple[bool, str]:
     return True, f"{free_gb:.1f}GB free"
 
 
+_PROCESS = psutil.Process()
+
+
+def prime_cpu_counters() -> None:
+    """Take the baseline CPU readings once at startup.
+
+    psutil's non-blocking cpu_percent() returns 0.0 on its first call, and
+    get_metrics() built a fresh Process each time, so it always read 0 (L7).
+    """
+    psutil.cpu_percent(interval=None)
+    _PROCESS.cpu_percent(interval=None)
+
+
 # ─── Endpoints ───
 
-@router.get("/health", response_model=HealthResponse, tags=["monitoring"])
+@public_router.get("/health", response_model=HealthResponse, tags=["monitoring"])
 async def health(settings: Settings = Depends(get_settings)):
     """
     Basic liveness probe - indicates the service is running.
@@ -229,7 +316,7 @@ async def readiness(
         all_healthy = False
     
     # Ollama
-    ollama_ok, ollama_msg = await check_ollama(settings)
+    ollama_ok, ollama_msg = await check_ollama_cached(settings)
     checks["ollama"] = ollama_msg
     if not ollama_ok:
         all_healthy = False
@@ -238,6 +325,12 @@ async def readiness(
     rules_ok, rules_msg = await check_rules_db(settings)
     checks["rules_db"] = rules_msg
     if not rules_ok:
+        all_healthy = False
+
+    # Semantic sidecar (surfaced, never fails readiness - lexical fallback)
+    semantic_ok, semantic_msg = await check_semantic_sidecar(settings)
+    checks["semantic_vec"] = semantic_msg
+    if not semantic_ok:
         all_healthy = False
     
     # Disk space
@@ -283,6 +376,12 @@ async def detailed_health(
     checks["rules_db"] = rules_msg
     if not rules_ok:
         all_healthy = False
+
+    # Semantic sidecar (surfaced, never fails readiness - lexical fallback)
+    semantic_ok, semantic_msg = await check_semantic_sidecar(settings)
+    checks["semantic_vec"] = semantic_msg
+    if not semantic_ok:
+        all_healthy = False
     
     # Disk space
     disk_ok, disk_msg = await check_disk_space()
@@ -291,10 +390,11 @@ async def detailed_health(
         all_healthy = False
     
     # System info
-    process = psutil.Process()
-    mem = process.memory_info()
+    mem = _PROCESS.memory_info()
     disk = psutil.disk_usage('/')
-    cpu = psutil.cpu_percent(interval=0.1)
+    # interval=None reads the counter primed at startup; interval=0.1 slept
+    # inside the request and blocked the event loop (WO-08).
+    cpu = psutil.cpu_percent(interval=None)
     
     system_info = {
         "platform": platform.platform(),
@@ -305,16 +405,17 @@ async def detailed_health(
         "process_memory_mb": round(mem.rss / 1024 / 1024, 1),
     }
     
+    # File name only: the absolute path told every caller where the hub's
+    # data lives on disk (WO-08, audit M11).
     database_info = {
-        "path": str(settings.db_paths[0]) if settings.db_paths else "none",
+        "name": settings.db_paths[0].name if settings.db_paths else "none",
         "exists": settings.db_paths[0].exists() if settings.db_paths else False,
         "size_mb": round(settings.db_paths[0].stat().st_size / 1024 / 1024, 1) if settings.db_paths and settings.db_paths[0].exists() else 0,
     }
     
     ollama_info = {
-        "host": settings.ollama_host,
         "model": settings.ollama_model,
-        "connected": ollama_ok,
+        "reachable": ollama_ok,
     }
     
     return DetailedHealthResponse(
@@ -358,7 +459,7 @@ async def metrics():
         f"process_memory_mb {psutil.Process().memory_info().rss / 1024 / 1024:.1f}",
         "# HELP process_cpu_percent Process CPU usage",
         "# TYPE process_cpu_percent gauge",
-        f"process_cpu_percent {psutil.cpu_percent()}",
+        f"process_cpu_percent {psutil.cpu_percent(interval=None)}",
         "# HELP system_memory_percent System memory usage",
         "# TYPE system_memory_percent gauge",
         f"system_memory_percent {psutil.virtual_memory().percent}",
@@ -376,17 +477,17 @@ async def metrics_json():
     return MetricsResponse(**get_metrics())
 
 
-@router.get("/version", tags=["monitoring"])
-async def version(settings: Settings = Depends(get_settings)):
+@public_router.get("/version", tags=["monitoring"], response_model=VersionResponse)
+async def version(settings: Settings = Depends(get_settings)) -> VersionResponse:
     """Version information."""
-    return {
-        "version": settings.version,
-        "environment": settings.environment,
-        "ollama_model": settings.ollama_model,
-        "python_version": sys.version.split()[0],
-        "platform": platform.platform(),
-        "build_date": datetime.now(UTC).isoformat(),
-    }
+    return VersionResponse(
+        version=settings.version,
+        environment=settings.environment,
+        ollama_model=settings.ollama_model,
+        python_version=sys.version.split()[0],
+        platform=platform.platform(),
+        build_date=settings.build_date or None,
+    )
 
 
 # ─── Request Tracking Middleware Integration ───

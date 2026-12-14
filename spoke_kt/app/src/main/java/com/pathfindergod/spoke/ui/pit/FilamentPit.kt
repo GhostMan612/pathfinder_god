@@ -342,13 +342,36 @@ private class PitRig {
             impactPending = true
             onImpact()
         }
-        val normal = mesh?.centroidNormalFor(pendingFace)
+        val faceIndex = mesh?.faceIndexOf(pendingFace) ?: -1
+        val normal = if (faceIndex >= 0) mesh?.planeNormal(faceIndex) else null
         if (normal == null) {
             settling = false
             return
         }
         val towardsCamera = PitTransform.normalizeDirection(PitWorld.toDieDirection(eye()))
-        settleTo = PitTransform.settleQuaternion(orientation, normal, towardsCamera)
+        var settled = PitTransform.settleQuaternion(orientation, normal, towardsCamera)
+        if (faceIndex >= 0) {
+            val faceUp = mesh?.faceUps?.get(faceIndex)
+            if (faceUp != null) {
+                val upWorld = PitTransform.rotate(settled, faceUp)
+                val worldUp = floatArrayOf(0f, 1f, 0f)
+                val alongView = PitTransform.dot(worldUp, towardsCamera)
+                val screenUp = PitTransform.normalizeDirection(
+                    floatArrayOf(
+                        worldUp[0] - towardsCamera[0] * alongView,
+                        worldUp[1] - towardsCamera[1] * alongView,
+                        worldUp[2] - towardsCamera[2] * alongView,
+                    ),
+                )
+                val sine = PitTransform.dot(PitTransform.cross(upWorld, screenUp), towardsCamera)
+                val cosine = PitTransform.dot(upWorld, screenUp).coerceIn(-1f, 1f)
+                val roll = kotlin.math.atan2(sine, cosine)
+                settled = PitTransform.normalize(
+                    PitTransform.multiply(PitTransform.axisAngle(towardsCamera, roll), settled),
+                )
+            }
+        }
+        settleTo = settled
         settleFrom = orientation
         settleStart = now
         settleDuration = if (dramatic) DRAMATIC_SETTLE_MS else SETTLE_MS

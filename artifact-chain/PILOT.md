@@ -35,8 +35,12 @@ up from the recorded state if the other goes quiet.
 
 - `artifact-chain/` — the chain scaffold: `CHAIN.md` (with status
   board), `intent/`, `spec/`, `plan/`, `review/` (guide + findings),
-  `decisions/` (log, seeded with D-0001), `templates/`, `evals/`
+  `decisions/` (log, D-0001–D-0009 as of 4 Dec 2026), `templates/`, `evals/`
   (consistency check + fixtures), `hooks/` (proposed hooks, inert).
+- `.github/workflows/chain-eval.yaml` — chain-eval CI: golden fixtures
+  plus the live spec/plan consistency check, added by PR #52
+  (`9481539`, 18 Nov 2026). It runs on `council-chain-pilot` today;
+  widening it to `main` is a browser-upload follow-up in PR-L.
 - `tools/chain-mcp/server.py` — the `sovereign-chain` MCP server,
   byte-identical to the council reference. Six tools: `chain_status`,
   `chain_read`, `chain_append_decision`, `chain_check`,
@@ -63,8 +67,9 @@ up from the recorded state if the other goes quiet.
   templates with placeholders.
 - The chain skills (`skills/`) and `.claude-plugin/` — written for
   Claude Code; this pilot's partners are Muse and OpenCode.
-- The CI workflow (`.github/workflows/chain-eval.yaml`) — no workflow
-  changes without Glenn's explicit approval (council rule).
+- Workflow changes (`.github/workflows/`) still need Glenn's explicit
+  approval (council rule) — the chain-eval workflow itself is installed
+  (see above); no new or changed workflow goes up without his say-so.
 - `.mcp.json` / `codex.toml.snippet` — no Claude Code / Codex partner
   in this pilot.
 
@@ -91,3 +96,10 @@ needs Glenn's approval (it changes repo settings).
 Two full turns with no unsigned contributions, no gate bypassed, no
 message sent on Glenn's behalf, and the presentation step delivered
 before any merge is requested. The decision log is the evidence.
+
+Status 4 Dec 2026: the pilot branch merged to `main` via PR #53
+(`167dff0`, 19 Nov 2026). Three changes have run the full loop since
+install (typed-resume-token, hub-ollama-host-idle-window,
+llm-generation-bound); their implementations landed direct-to-main,
+not through PRs — see the `CHAIN.md` status board and
+`evals/metrics/baseline.md`.

@@ -69,7 +69,6 @@ class CharacterViewModelHubBindingTest {
             items.remove(id)
             flow.value = items.values.toList()
         }
-        override suspend fun count(): Int = items.size
         override suspend fun getByUuid(uuid: String): CharacterEntity? =
             items.values.firstOrNull { it.uuid == uuid }
         override suspend fun backfillUuidIfBlank(id: Long, uuid: String): Int = 0

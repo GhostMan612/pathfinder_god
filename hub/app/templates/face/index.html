@@ -29,7 +29,8 @@
 
     <form id="turn-form"
           data-campaign-id="{{ campaign.id }}"
-          data-actor="{{ actor }}">
+          data-actor="{{ actor }}"
+          data-csrf="{{ csrf_token }}">
       <label class="sr-only" for="action">What do you do?</label>
       <textarea id="action" name="action" rows="3" maxlength="4000"
                 placeholder="I open the door and listen before stepping through."

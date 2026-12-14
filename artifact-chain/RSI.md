@@ -60,6 +60,12 @@ first-review P0 count, first-review P1 count, CI first-pass, gate dwell.
   behalf, presentation before any merge request) still comes before
   any chain change. Until those two turns exist, there is a loop to
   prove, not a loop to improve.
+- **Baseline restarts at the next 3 PRs.** The reviewed implementations
+  approved after RSI landed direct-to-main (`645e3fe`, `b5cdad8`,
+  `857fe67`, `ca71121`, `f9d2a2c`, 28–29 Nov 2026) with no PRs and no
+  metrics files, so no baseline PRs exist yet. Nothing is backfilled
+  for them; the batch restarts at the next 3 PRs (see
+  `evals/metrics/baseline.md`).
 
 ## Budgets (Glenn-approved, 18 Nov 2026)
 

@@ -59,6 +59,11 @@ class RuleRepository(
         includeHomebrewOverride: Boolean = includeHomebrew,
         showDisabled: Boolean = false,
     ): List<RuleFtsEntity> {
+        // On-device search is lexical FTS5 only: no vec0 / vector search is
+        // wired on the spoke, so there is no on-device vector half to the
+        // hub's hybrid search. Do not present this as hybrid/vector search
+        // until vec0 is wired; the hub side degrades to the same lexical
+        // fallback when its sqlite-vec sidecar is degraded.
         val base = searchTiers(query, system, limit).map { it.toOverlay() }
         if (homebrewRepository == null) {
             return base.map { it.toFtsEntity() }
@@ -112,13 +117,6 @@ class RuleRepository(
     suspend fun search(query: String, limit: Int = 25): List<RuleFtsEntity> =
         searchTiers(query, null, limit)
 
-    suspend fun searchInSystem(
-        query: String,
-        system: String,
-        limit: Int = 25,
-    ): List<RuleFtsEntity> =
-        searchTiers(query, system, limit)
-
     suspend fun count(query: String): Int {
         if (FtsQuerySanitizer.tokens(query).isEmpty()) {
             return 0
@@ -126,62 +124,6 @@ class RuleRepository(
         val (andMatch, orMatch) = FtsQuerySanitizer.andOr(query)
         val exact = countMatch(andMatch)
         return if (exact > 0 || andMatch == orMatch) exact else countMatch(orMatch)
-    }
-
-    suspend fun searchStructured(
-        query: String,
-        system: String?,
-        category: String?,
-        traits: List<String>?,
-        minLevel: Int?,
-        maxLevel: Int?,
-        remasterOnly: Boolean,
-        limit: Int = 25,
-    ): List<RuleFtsEntity> {
-        val tokens = FtsQuerySanitizer.tokens(query)
-        val safeLimit = limit.coerceIn(1, MAX_STRUCTURED_LIMIT)
-        val sql = StringBuilder(
-            "SELECT $HIT_COLUMNS FROM rules_fts AS f " +
-                "JOIN entities AS e ON e.rowid = f.rowid WHERE 1 = 1",
-        )
-        val args = mutableListOf<Any?>()
-        if (tokens.isNotEmpty()) {
-            sql.append(" AND rules_fts MATCH ?")
-            args.add(FtsQuerySanitizer.andOr(query).second)
-        }
-        system?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            sql.append(" AND e.system = ? COLLATE NOCASE")
-            args.add(it)
-        }
-        category?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            sql.append(" AND e.category = ? COLLATE NOCASE")
-            args.add(it)
-        }
-        val literals = traits
-            .orEmpty()
-            .mapNotNull { raw ->
-                val cleaned = raw.trim().lowercase().filter { it.isLetterOrDigit() }
-                cleaned.takeIf { it.isNotEmpty() }?.let { "'$it'" }
-            }
-            .distinct()
-        if (literals.isNotEmpty()) {
-            sql.append(
-                " AND EXISTS (SELECT 1 FROM entity_traits AS t " +
-                    "WHERE t.entity_id = e.id AND t.trait IN (${literals.joinToString(",")}))",
-            )
-        }
-        minLevel?.let { sql.append(" AND e.level >= ${it.coerceAtLeast(Int.MIN_VALUE)}") }
-        maxLevel?.let { sql.append(" AND e.level <= ${it.coerceAtMost(Int.MAX_VALUE)}") }
-        if (remasterOnly) {
-            sql.append(" AND e.is_remaster = 1")
-        }
-        sql.append(" ORDER BY ")
-        sql.append(if (tokens.isNotEmpty()) BM25 else "e.name")
-        sql.append(" LIMIT $safeLimit")
-        return withContext(Dispatchers.IO) {
-            db.ruleFtsDao().search(SimpleSQLiteQuery(sql.toString(), args.toTypedArray()))
-                .map { it.toFtsEntity() }
-        }
     }
 
     suspend fun getEntityWithGraph(

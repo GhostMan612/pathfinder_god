@@ -40,3 +40,17 @@ async def stage_script() -> FileResponse:
         media_type="text/javascript",
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get(
+    "/stage/message_bus.js",
+    include_in_schema=False,
+    response_class=FileResponse,
+)
+async def message_bus_script() -> FileResponse:
+    """The MessageBus module stage.js imports (REA pass-1 §5.4a port)."""
+    return FileResponse(
+        STATIC_DIR / "message_bus.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-store"},
+    )

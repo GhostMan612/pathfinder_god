@@ -81,6 +81,79 @@ class MapSceneCodecTest {
     }
 
     @Test
+    fun decodesFogPolygonsWithHolesAndRoundTrips() {
+        val foggy = """
+            {
+              "grid": {"w": 10, "h": 8, "tile_m": 1.0},
+              "fog": {
+                "color": "#0a0d14", "density": 0.02,
+                "stroke_width": 2.0, "filled": true,
+                "polygons": [
+                  {
+                    "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]],
+                    "holes": [[[2.0, 2.0], [4.0, 2.0], [4.0, 4.0], [2.0, 4.0]]]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val scene = MapSceneCodec.decode(foggy)
+        assertNotNull(scene)
+        scene!!
+        val fog = scene.fog
+        assertNotNull(fog)
+        fog!!
+        assertEquals(2.0f, fog.strokeWidth, 0.0001f)
+        assertTrue(fog.filled)
+        assertEquals(1, fog.polygons.size)
+        assertEquals(listOf(0.0f, 0.0f), fog.polygons.single().points.first())
+        assertEquals(1, fog.polygons.single().holes.size)
+        assertEquals(fog, MapSceneCodec.decode(MapSceneCodec.encode(scene))!!.fog)
+    }
+
+    @Test
+    fun decodesGridScaleMeasurementTokenLayersAndRulers() {
+        val scene = MapSceneCodec.decode(
+            """
+            {
+              "grid": {"w": 6, "h": 5, "tile_m": 1.0, "scale": "5ft", "measurement": "alternating"},
+              "props": [{"type": "crate", "x": 1, "y": 1, "rot": 90, "scale": 1.0, "layer": "PROP"}],
+              "tokens": [
+                {"id": "hero-1", "name": "SAMPLE HERO", "kind": "hero", "x": 2, "y": 2, "layer": "CHARACTER", "rotation": 90.0},
+                {"id": "loot-1", "name": "Sunblade", "kind": "loot", "x": 3, "y": 3, "layer": "PROP"}
+              ],
+              "rulers": [
+                {"start": {"x": 1, "y": 1}, "end": {"x": 3, "y": 3}, "measurement": "", "style": "DASHED", "layer": "RULER"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(scene)
+        scene!!
+        assertEquals("5ft", scene.grid.scale)
+        assertEquals("alternating", scene.grid.measurement)
+        assertEquals("PROP", scene.props.single().layer)
+        assertEquals("CHARACTER", scene.tokens[0].layer)
+        assertEquals(90f, scene.tokens[0].rotation, 0.0001f)
+        assertEquals("PROP", scene.tokens[1].layer)
+        assertEquals(0f, scene.tokens[1].rotation, 0.0001f)
+        assertEquals(1, scene.rulers.size)
+        assertEquals("DASHED", scene.rulers.single().style)
+        assertEquals(1, scene.rulers.single().start.x)
+        assertEquals(3, scene.rulers.single().end.x)
+        assertEquals(scene, MapSceneCodec.decode(MapSceneCodec.encode(scene)))
+    }
+
+    @Test
+    fun newSceneFieldsDefaultOnOldPayloads() {
+        val scene = MapSceneCodec.decode(payload)!!
+        assertEquals("5ft", scene.grid.scale)
+        assertEquals("alternating", scene.grid.measurement)
+        assertEquals("PROP", scene.props.first().layer)
+        assertTrue(scene.rulers.isEmpty())
+    }
+
+    @Test
     fun decodesPlayableTokensDoorsCorridorsSpawnAndExit() {
         val playable = """
             {

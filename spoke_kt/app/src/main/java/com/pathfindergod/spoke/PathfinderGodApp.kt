@@ -7,12 +7,16 @@ package com.pathfindergod.spoke
 
 import android.app.Application
 import com.pathfindergod.spoke.data.network.HubApiFactory
+import com.pathfindergod.spoke.data.network.HubEndpoint
 import com.pathfindergod.spoke.data.security.SpokeCredentialVault
 import com.pathfindergod.spoke.service.SyncWorkScheduler
 
 class PathfinderGodApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // WO-03: debug builds may carry PFGOD_HUB_URL from local.properties;
+        // release builds always carry "" and keep the emulator default.
+        HubEndpoint.configureDefault(BuildConfig.HUB_URL)
         val vault = SpokeCredentialVault.get(this)
         vault.setChangeListener { HubApiFactory.refreshClient() }
         HubApiFactory.init(vault)

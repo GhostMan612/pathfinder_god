@@ -24,7 +24,8 @@ import okhttp3.OkHttpClient
  * (see docs/HTTPS_RELEASE_BLUEPRINT.md §0). This client is hub-only.
  */
 object HubTlsClient {
-    // SHA-256 SubjectPublicKeyInfo pin printed by hub/scripts/make_hub_cert.py
+    // SHA-256 SubjectPublicKeyInfo pin of the development cert. WO-03: HubApiFactory uses it
+    // only for 10.0.2.2/localhost/127.0.0.1; a LAN hub's pin is entered in Settings.
     const val HUB_CERT_PIN = "sha256/TCE3TU8VNTncT1r68SgIrCJm9lQhZYzxvb49tbofuHc="
 
     private const val CONNECT_SECONDS = 10L

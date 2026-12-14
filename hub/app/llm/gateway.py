@@ -6,8 +6,9 @@
 
 The laptop runs one resident model, so every generation is serialized through a
 priority queue and a semaphore. Interactive turns enqueue at priority 0; builder
-and other background jobs enqueue at priority 1. Queue overflow blocks the
-producer instead of dropping work. Builder/JSON/rules results are cached; chat,
+and other background jobs enqueue at priority 1. Queue admission waits at most
+llm_gateway_queue_admit_s when the queue is full, then raises TimeoutError
+instead of blocking the producer forever. Builder/JSON/rules results are cached; chat,
 GM, and narration results are never cached because the same prompt must be able
 to produce a different scene.
 """
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 INTERACTIVE_PRIORITY = 0
 BACKGROUND_PRIORITY = 1
 CACHEABLE_TASKS = frozenset(
-    {"builder", "builders", "json", "rules", "reasoning"}
+    {"builder", "builders", "json", "rules"}
 )
 
 
@@ -109,7 +110,18 @@ class LlmGateway:
             sequence=next(self._sequence),
             future=future,
         )
-        await self._queue.put(ticket)
+        try:
+            await asyncio.wait_for(
+                self._queue.put(ticket),
+                timeout=max(0.0, float(self._s.llm_gateway_queue_admit_s)),
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "LLM gateway queue full: admission timed out after %.1fs (waiting=%s)",
+                self._s.llm_gateway_queue_admit_s,
+                self._waiting,
+            )
+            raise
         self._waiting += 1
         try:
             await future
@@ -197,6 +209,14 @@ class LlmGateway:
 
     # ── HTTP client ──────────────────────────────────────────────────────
 
+    @property
+    def base_url(self) -> str:
+        """Ollama address from settings, used when a caller names none."""
+        return self._s.ollama_host.rstrip("/")
+
+    def _url(self, base_url: str | None) -> str:
+        return (base_url or self.base_url).rstrip("/")
+
     async def _get_client(self) -> Any:
         if self._client is None:
             if self._client_factory is not None:
@@ -211,10 +231,12 @@ class LlmGateway:
                 )
         return self._client
 
-    async def _post_generate(self, payload: dict[str, Any]) -> str:
+    async def _post_generate(
+        self, payload: dict[str, Any], base_url: str | None = None
+    ) -> str:
         client = await self._get_client()
         resp = await client.post(
-            f"{self._s.ollama_host}/api/generate", json=payload
+            f"{self._url(base_url)}/api/generate", json=payload
         )
         resp.raise_for_status()
         return resp.json().get("response", "")
@@ -232,12 +254,21 @@ class LlmGateway:
         format: str | None = None,
         task: str = "chat",
         priority: int = INTERACTIVE_PRIORITY,
+        base_url: str | None = None,
     ) -> str:
         model = model or self._s.ollama_model
         cache_key = None
         if task in CACHEABLE_TASKS:
+            # The address is part of the key so two Ollama hosts never
+            # share a cached answer.
             cache_key = self._cache_key(
-                model, prompt, system, task, format, temperature, num_predict
+                f"{self._url(base_url)}\x00{model}",
+                prompt,
+                system,
+                task,
+                format,
+                temperature,
+                num_predict,
             )
             cached = self._cache_get(cache_key)
             if cached is not None:
@@ -256,7 +287,7 @@ class LlmGateway:
         if format:
             payload["format"] = format
         async with self._slot(priority):
-            text = await self._post_generate(payload)
+            text = await self._post_generate(payload, base_url)
         if cache_key is not None:
             self._cache_put(cache_key, text)
         return text
@@ -271,6 +302,7 @@ class LlmGateway:
         num_predict: int = 700,
         task: str = "chat",
         priority: int = INTERACTIVE_PRIORITY,
+        base_url: str | None = None,
     ) -> AsyncGenerator[str, None]:
         model = model or self._s.ollama_model
         payload: dict[str, Any] = {
@@ -286,7 +318,7 @@ class LlmGateway:
         async with self._slot(priority):
             client = await self._get_client()
             async with client.stream(
-                "POST", f"{self._s.ollama_host}/api/generate", json=payload
+                "POST", f"{self._url(base_url)}/api/generate", json=payload
             ) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
@@ -312,6 +344,7 @@ class LlmGateway:
         num_predict: int = 700,
         task: str = "chat",
         priority: int = INTERACTIVE_PRIORITY,
+        base_url: str | None = None,
     ) -> dict[str, Any]:
         model = model or self._s.ollama_model
         payload: dict[str, Any] = {
@@ -328,7 +361,7 @@ class LlmGateway:
         async with self._slot(priority):
             client = await self._get_client()
             resp = await client.post(
-                f"{self._s.ollama_host}/api/chat", json=payload
+                f"{self._url(base_url)}/api/chat", json=payload
             )
             resp.raise_for_status()
             data = resp.json()
@@ -342,6 +375,7 @@ class LlmGateway:
         tools: list[dict[str, Any]] | None = None,
         task: str = "chat",
         priority: int = INTERACTIVE_PRIORITY,
+        base_url: str | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         model = model or self._s.ollama_model
         payload: dict[str, Any] = {
@@ -354,7 +388,7 @@ class LlmGateway:
         async with self._slot(priority):
             client = await self._get_client()
             async with client.stream(
-                "POST", f"{self._s.ollama_host}/api/chat", json=payload
+                "POST", f"{self._url(base_url)}/api/chat", json=payload
             ) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
@@ -376,12 +410,13 @@ class LlmGateway:
         model: str = "nomic-embed-text",
         task: str = "embeddings",
         priority: int = BACKGROUND_PRIORITY,
+        base_url: str | None = None,
     ) -> list[float]:
         payload = {"model": model, "prompt": text}
         async with self._slot(priority):
             client = await self._get_client()
             resp = await client.post(
-                f"{self._s.ollama_host}/api/embeddings", json=payload
+                f"{self._url(base_url)}/api/embeddings", json=payload
             )
             resp.raise_for_status()
             return resp.json().get("embedding", [])
@@ -390,7 +425,7 @@ class LlmGateway:
         """Readiness probe; bypasses the generation queue on purpose."""
         client = await self._get_client()
         resp = await client.get(
-            f"{self._s.ollama_host}/api/tags", timeout=3.0
+            f"{self.base_url}/api/tags", timeout=3.0
         )
         resp.raise_for_status()
         return resp.json()

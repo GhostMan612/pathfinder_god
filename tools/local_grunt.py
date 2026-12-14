@@ -48,6 +48,14 @@ READ_FORBIDDEN = [
     re.compile(r"(^|/)node_modules(/|$)", re.IGNORECASE),
     re.compile(r"(^|/)build(/|$)", re.IGNORECASE),
     re.compile(r"(^|/)\.gradle(/|$)", re.IGNORECASE),
+    # Secret files are refused in read mode too, not just on edit
+    # (MB4-MINOR-3): a read collects the file text and sends it to the
+    # local model unscrubbed, so .env / local.properties / keystores
+    # must never be collectable. Mirrors the secret subset of
+    # EDIT_FORBIDDEN; blueprints/data/assets stay edit-only.
+    re.compile(r"(^|/)\.env(\.|$)", re.IGNORECASE),
+    re.compile(r"(^|/)local\.properties$", re.IGNORECASE),
+    re.compile(r"\.(apk|aab|keystore|jks|exe|db|sqlite|sqlite3)$", re.IGNORECASE),
 ]
 
 EDIT_FORBIDDEN = [
@@ -335,8 +343,15 @@ def run_grunt(
     base_url: str = DEFAULT_BASE_URL,
     model: str = DEFAULT_MODEL,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    confirm: bool = False,
 ) -> dict[str, Any]:
-    """Run one bounded grunt job. Returns a result dict with a human ``text``."""
+    """Run one bounded grunt job. Returns a result dict with a human ``text``.
+
+    ``mode="apply"`` requires ``confirm=True`` (MB4-MINOR-4): the caller
+    must have reviewed the proposal and say so in code. Without it the
+    call fails before any file is touched — the confirmation gate is
+    not prose in a schema description.
+    """
     started = time.monotonic()
     root_path = Path(root).resolve()
     if mode not in {"read", "propose", "apply"}:
@@ -346,6 +361,11 @@ def run_grunt(
         return int((time.monotonic() - started) * 1000)
 
     if mode == "apply":
+        if not confirm:
+            raise GruntError(
+                "apply mode requires confirm=True — review the proposal "
+                "first, then re-call with confirm=true"
+            )
         if not edits:
             raise GruntError("apply mode needs the reviewed edits array")
         applied = _apply_edits(root_path, edits, dry_run=False)
@@ -530,6 +550,11 @@ def main(argv: list[str] | None = None) -> int:
     source = apply_parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--edits-json")
     source.add_argument("--edits-file")
+    apply_parser.add_argument(
+        "--confirm", action="store_true",
+        help="Required to write: confirms the edits were reviewed. "
+             "Without it, apply refuses before touching any file.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -542,6 +567,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_url=args.base_url,
                 model=args.model,
                 timeout_s=args.timeout,
+                confirm=args.confirm,
             )
         else:
             result = run_grunt(
