@@ -9,10 +9,13 @@ so the same code runs on the laptop (native Windows or WSL) without edits.
 """
 from __future__ import annotations
 
+import ipaddress
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Repo root = two levels up from this file (hub/app/config.py -> repo/).
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -114,8 +117,21 @@ class Settings(BaseSettings):
         return table.get(task, self.ollama_model)
 
     # --- Server ---
-    host: str = "0.0.0.0"
+    # Loopback unless you name one address (WO-02). On the laptop that is the
+    # Wi-Fi address the phone dials, set in .env as PFGOD_HOST. The startup
+    # guard in app/netguard.py refuses IPv6, link-local, an address this
+    # machine does not have, and any non-loopback bind without an API key.
+    host: str = "127.0.0.1"
     port: int = 8000
+    # Clients allowed to reach the hub besides loopback, as CIDRs
+    # (PFGOD_ALLOWED_CLIENT_CIDRS, comma list). Empty means any peer that can
+    # reach the bind address may try the key. The list never replaces the key.
+    allowed_client_cidrs: Annotated[list[str], NoDecode] = []
+    # Extra names the Host/Origin gate accepts (PFGOD_ALLOWED_HOSTS, comma
+    # list), e.g. an mDNS .local name or a Tailscale address.
+    allowed_hosts: Annotated[list[str], NoDecode] = []
+    # IPv6 binds and hostnames stay off unless this is true.
+    allow_ipv6: bool = False
 
     # --- TLS (Release HTTPS for LAN Spoke connections) ---
     tls_enabled: bool = False
@@ -153,6 +169,34 @@ class Settings(BaseSettings):
 
     # --- Campaign state ---
     campaign_state_path: Path = DEFAULT_DATA_DIR / "campaign_state.json"
+
+    @field_validator("allowed_client_cidrs", "allowed_hosts", mode="before")
+    @classmethod
+    def _split_comma_list(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _normalize_hosts(cls, value: list[str]) -> list[str]:
+        return [host.strip().strip("[]").rstrip(".").lower() for host in value if host.strip()]
+
+    @field_validator("allowed_client_cidrs")
+    @classmethod
+    def _validate_cidrs(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in value:
+            try:
+                network = ipaddress.ip_network(raw, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"PFGOD_ALLOWED_CLIENT_CIDRS has a bad entry {raw!r}: {exc}") from exc
+            if network.prefixlen == 0:
+                raise ValueError(
+                    f"PFGOD_ALLOWED_CLIENT_CIDRS entry {raw!r} allows every address; list the phone or the Wi-Fi subnet"
+                )
+            cleaned.append(str(network))
+        return cleaned
 
     @property
     def db_paths(self) -> list[Path]:

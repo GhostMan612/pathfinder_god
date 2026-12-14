@@ -29,6 +29,7 @@ from app.api.monitoring import MetricsMiddleware
 from app.api.security import (
     API_KEY_HEADER_NAME,
     AUTHORIZATION_HEADER,
+    ClientNetworkMiddleware,
     OriginHostValidationMiddleware,
     RateLimitMiddleware,
     RequestLoggingMiddleware,
@@ -37,6 +38,7 @@ from app.api.security import (
 )
 from app.config import settings
 from app.db.repository import CampaignRepository
+from app.netguard import startup_guard
 from app.routers import homebrew
 
 
@@ -48,14 +50,18 @@ async def lifespan(app: FastAPI):
     from app.db.homebrew_repo import ensure_homebrew_schema
 
     ensure_homebrew_schema(settings.data_dir / "campaign.db")
-    if settings.host in ("0.0.0.0", "::", "[::]", "*") and not (settings.api_key_sha256 or "").strip():
-        logging.getLogger(__name__).warning(
-            "Hub binds %s:%s without PFGOD_API_KEY_SHA256 — any LAN host can reach unauthenticated routes",
-            settings.host,
-            settings.port,
-        )
+    # WO-02: refuse an unsafe bind instead of warning about it. This also
+    # covers a hub started as `uvicorn app.main:app` rather than via run().
+    startup_guard(settings)
     from app.discovery import start_advertisement, stop_advertisement
-    start_advertisement(settings.port, settings.version, settings.ollama_model, tls=settings.tls_enabled)
+    advertised = start_advertisement(
+        settings.port,
+        settings.version,
+        settings.ollama_model,
+        tls=settings.tls_enabled,
+        host=settings.host,
+    )
+    logging.getLogger(__name__).debug("mDNS advertisement live: %s", advertised)
     yield
     stop_advertisement()
 
@@ -80,6 +86,10 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestLoggingMiddleware)
     app.add_middleware(RateLimitMiddleware, requests_per_minute=100)
     app.add_middleware(MetricsMiddleware)
+    # Client allow-list (WO-02): added last, so it is the outermost layer and
+    # a peer outside PFGOD_ALLOWED_CLIENT_CIDRS is refused before the gate,
+    # the rate limiter or any route runs. Loopback always passes.
+    app.add_middleware(ClientNetworkMiddleware)
 
     # CORS for the Spoke (phone on the LAN).
     #
@@ -113,9 +123,9 @@ def create_app() -> FastAPI:
         "http://10.0.2.2:8000",  # emulator -> host loopback
     ]
     # The configured bind host is only useful as an origin when it is a real,
-    # dialable address. It defaults to 0.0.0.0 (and may be ::), which no browser
-    # can navigate to, so adding it verbatim would just put a junk entry in the
-    # allow-list. A real address (e.g. a LAN IP pinned in .env) is honoured.
+    # dialable address. A wildcard bind (0.0.0.0, as Docker uses inside its
+    # container) is not one, so it is skipped. A real address (the Wi-Fi
+    # address set as PFGOD_HOST) is honoured.
     bind_host = settings.host.strip()
     if bind_host and bind_host not in ("0.0.0.0", "::", "[::]", "*"):
         allowed_origins.append(f"http://{bind_host}:{settings.port}")
@@ -169,11 +179,18 @@ def create_app() -> FastAPI:
 
 app = create_app()
 
-if __name__ == "__main__":
+def run() -> None:
+    """Start uvicorn from the hub's own settings (``python -m app.main``).
+
+    The start scripts call this instead of ``uvicorn --host ...`` so the bind
+    address, TLS files and the startup guard all come from PFGOD_* settings.
+    """
     import logging
 
     import uvicorn
 
+    startup_guard(settings)
+    kwargs: dict = {"host": settings.host, "port": settings.port}
     if settings.tls_enabled:
         if not settings.tls_certfile or not settings.tls_certfile.is_file():
             logging.getLogger(__name__).error("TLS enabled but tls_certfile not found: %s", settings.tls_certfile)
@@ -181,13 +198,10 @@ if __name__ == "__main__":
         if not settings.tls_keyfile or not settings.tls_keyfile.is_file():
             logging.getLogger(__name__).error("TLS enabled but tls_keyfile not found: %s", settings.tls_keyfile)
             raise FileNotFoundError(f"TLS keyfile not found: {settings.tls_keyfile}")
+        kwargs["ssl_certfile"] = str(settings.tls_certfile)
+        kwargs["ssl_keyfile"] = str(settings.tls_keyfile)
+    uvicorn.run(app, **kwargs)
 
-        uvicorn.run(
-            app,
-            host=settings.host,
-            port=settings.port,
-            ssl_certfile=str(settings.tls_certfile),
-            ssl_keyfile=str(settings.tls_keyfile),
-        )
-    else:
-        uvicorn.run(app, host=settings.host, port=settings.port)
+
+if __name__ == "__main__":
+    run()

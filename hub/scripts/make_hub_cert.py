@@ -37,7 +37,40 @@ HUB_DIR = REPO_ROOT / "hub"
 if str(HUB_DIR) not in sys.path:
     sys.path.insert(0, str(HUB_DIR))
 
-from app.discovery import _local_ipv4_addresses
+
+
+def _local_ipv4_addresses() -> list[bytes]:
+    """Non-loopback IPv4s of this machine, packed, for the certificate SANs.
+
+    Lived in app.discovery until WO-02; mDNS now announces only the bind
+    address and never lists interfaces, so the SAN helper sits here.
+    """
+    found: set[str] = set()
+    try:
+        for fam, _, _, _, sockaddr in socket.getaddrinfo(socket.gethostname(), None):
+            if fam == socket.AF_INET and isinstance(sockaddr, tuple):
+                ip = sockaddr[0]
+                if not ip.startswith("127."):
+                    found.add(ip)
+    except socket.gaierror:
+        pass
+    if not found:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                ip = s.getsockname()[0]
+                if not ip.startswith("127."):
+                    found.add(ip)
+        except OSError:
+            pass
+    packed = []
+    for ip in sorted(found):
+        try:
+            packed.append(socket.inet_aton(ip))
+        except OSError:
+            continue
+    return packed
+
 
 DEFAULT_CERT_PATH = REPO_ROOT / "data" / "tls" / "hub-cert.pem"
 DEFAULT_KEY_PATH = REPO_ROOT / "data" / "tls" / "hub-key.pem"

@@ -277,9 +277,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 def allowed_local_hosts(settings: Settings | None = None) -> set[str]:
     """Hostnames a browser or native client may address this hub by.
 
-    Fixed set: the loopback names, the emulator's host loopback, and the
-    configured bind host when it is a real dialable address (a bare
-    ``0.0.0.0``/``::`` bind is not one — no browser can navigate to it).
+    The loopback names, the emulator's host loopback, the configured bind
+    host when it is a real dialable address (a bare ``0.0.0.0``/``::`` bind
+    is not one), and every name listed in PFGOD_ALLOWED_HOSTS (an mDNS
+    ``.local`` name or a Tailscale address, for instance).
     """
     if settings is None:
         settings = get_settings()
@@ -287,24 +288,8 @@ def allowed_local_hosts(settings: Settings | None = None) -> set[str]:
     bind_host = (settings.host or "").strip().strip("[]").lower()
     if bind_host and bind_host not in ("0.0.0.0", "::", "*"):
         hosts.add(bind_host)
+    hosts.update(getattr(settings, "allowed_hosts", []) or [])
     return hosts
-
-
-def _is_local_ip_literal(host: str) -> bool:
-    """True when `host` is a loopback or private-network IP literal.
-
-    The /play face may be opened via the laptop's LAN IP, which is never
-    the configured bind host (the default bind is 0.0.0.0), so a bare
-    exact-set check would 403 the hub's own dashboard. A private IP
-    literal cannot be a rebinding origin: the attack's Origin/Host are
-    always the attacker's DNS name, never an IP literal, and a page served
-    from a public IP is rejected because public literals are not local.
-    """
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return bool(addr.is_loopback or addr.is_private or addr.is_link_local)
 
 
 def _hostname_from_origin(origin: str) -> str | None:
@@ -333,6 +318,65 @@ def _hostname_from_host_header(value: str) -> str | None:
     return host.rstrip(".").lower() or None
 
 
+class ClientNetworkMiddleware:
+    """Client allow-list by peer address (WO-02).
+
+    Outermost middleware, pure ASGI so it covers HTTP and websockets alike.
+    Loopback peers always pass. When PFGOD_ALLOWED_CLIENT_CIDRS is set, any
+    other peer must fall inside one of those networks or it gets 403 (HTTP)
+    or a 1008 close (websocket) before anything else runs. When the list is
+    empty, every peer passes here and the API key decides. The list never
+    replaces the key: require_access still runs behind it.
+
+    The peer address is the TCP peer from the ASGI scope. X-Forwarded-For is
+    never read: any client can write it.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    @staticmethod
+    def client_allowed(client_host: str | None, cidrs: list[str]) -> bool:
+        if not cidrs:
+            return True
+        if is_loopback_host(client_host):
+            return True
+        try:
+            addr = ipaddress.ip_address((client_host or "").strip("[]"))
+        except ValueError:
+            return False
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        return any(addr in ipaddress.ip_network(cidr, strict=False) for cidr in cidrs)
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        client_host = client[0] if client else None
+        if self.client_allowed(client_host, get_settings().allowed_client_cidrs):
+            await self.app(scope, receive, send)
+            return
+        logger.warning("Refused %s from %s: not in PFGOD_ALLOWED_CLIENT_CIDRS", scope.get("path"), client_host)
+        if scope["type"] == "websocket":
+            await receive()
+            await send({"type": "websocket.close", "code": 1008, "reason": "Client not allowed"})
+            return
+        body = b'{"detail":"Client address not allowed"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    [b"content-type", b"application/json"],
+                    [b"content-length", str(len(body)).encode("latin-1")],
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
 class OriginHostValidationMiddleware:
     """DNS-rebinding gate (MB1-M1, audit #22): reject browser requests from
     foreign origins before any tool or LLM work runs.
@@ -347,9 +391,14 @@ class OriginHostValidationMiddleware:
     Rules, per request:
     - No Origin header -> allowed. The native spoke sends none, Command
       Center is requests-based, curl sends none.
-    - Origin present -> its hostname must be in the allowlist or be a
-      local IP literal, else 403. ``"null"`` and unparseable origins are
-      rejected.
+    - Origin present -> its hostname must be in allowed_local_hosts(), else
+      403. ``"null"`` and unparseable origins are rejected.
+
+    Private IP literals used to pass as a group (audit M4). That let a page
+    served from any private address (a router admin page, another laptop's
+    dev server) drive the hub, while legitimate names like a ``.local``
+    record or a Tailscale address were turned away. Now only the bind host
+    and names listed in PFGOD_ALLOWED_HOSTS pass, besides loopback.
     - Host present -> same check, as the backstop for clients that send no
       Origin. Absent Host is allowed (uvicorn always sets one in practice).
 
@@ -360,12 +409,20 @@ class OriginHostValidationMiddleware:
 
     def __init__(self, app: ASGIApp, allowed_hosts: set[str] | None = None):
         self.app = app
-        self.allowed_hosts = allowed_hosts if allowed_hosts is not None else allowed_local_hosts()
+        # None means "read the settings on each request", so a changed
+        # PFGOD_ALLOWED_HOSTS or bind host is honoured without a rebuild.
+        self._fixed_hosts = allowed_hosts
+
+    @property
+    def allowed_hosts(self) -> set[str]:
+        if self._fixed_hosts is not None:
+            return self._fixed_hosts
+        return allowed_local_hosts()
 
     def _hostname_allowed(self, host: str | None) -> bool:
         if host is None:
             return False
-        return host in self.allowed_hosts or _is_local_ip_literal(host)
+        return host in self.allowed_hosts
 
     def _origin_allowed(self, origin: str | None) -> bool:
         if origin is None or not origin.strip():
@@ -648,6 +705,7 @@ __all__ = [
     "AccessDecision",
     "access_decision",
     "is_loopback_host",
+    "ClientNetworkMiddleware",
     "presented_key",
     "require_access",
     "require_auth",
