@@ -200,6 +200,41 @@ def create_app() -> FastAPI:
             )
         raise exc
 
+    # The key check above lives in router-level dependencies, which FastAPI
+    # leaves out of the schema, so /openapi.json (and shared/openapi.yaml)
+    # would show every route as open. Generated clients read `security` to
+    # decide whether to send X-API-Key, so declare it on every operation that
+    # is not on the public routers. Documentation only; require_access is
+    # still the one place that decides.
+    public_operations = {
+        (method.lower(), route.path)
+        for router in (monitoring.public_router, face.public_router)
+        for route in router.routes
+        for method in (getattr(route, "methods", None) or ())
+    }
+    build_schema = app.openapi
+
+    def openapi_with_key_security() -> dict:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = build_schema()
+        components = schema.setdefault("components", {})
+        components.setdefault("securitySchemes", {}).update(
+            {
+                "HTTPBearer": {"type": "http", "scheme": "bearer"},
+                "APIKeyHeader": {"type": "apiKey", "in": "header", "name": API_KEY_HEADER_NAME},
+            }
+        )
+        for path, operations in schema.get("paths", {}).items():
+            for method, operation in operations.items():
+                if not isinstance(operation, dict) or (method, path) in public_operations:
+                    continue
+                operation["security"] = [{"HTTPBearer": []}, {"APIKeyHeader": []}]
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi_with_key_security
+
     return app
 
 

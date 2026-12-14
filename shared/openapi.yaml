@@ -4,6 +4,38 @@ info:
   description: A local Pathfinder GM (RAG + Ollama) served to the companion app.
   version: 0.1.0
 paths:
+  /health:
+    get:
+      tags:
+      - monitoring
+      - monitoring
+      summary: Health
+      description: 'Basic liveness probe - indicates the service is running.
+
+        Does NOT check dependencies.'
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /version:
+    get:
+      tags:
+      - monitoring
+      - monitoring
+      summary: Version
+      description: Version information.
+      operationId: version_version_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionResponse'
   /ask:
     post:
       tags:
@@ -29,6 +61,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /generate/loot:
     post:
       tags:
@@ -54,6 +89,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /generate/character:
     post:
       tags:
@@ -79,6 +117,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /generate/npc:
     post:
       tags:
@@ -132,6 +173,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /generate/boss/statblock:
     post:
       tags:
@@ -157,6 +201,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /generate/world:
     post:
       tags:
@@ -219,6 +266,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /rules/search:
     get:
       tags:
@@ -271,6 +321,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /rules/fetch:
     post:
       tags:
@@ -344,6 +397,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     get:
       tags:
       - rules
@@ -373,6 +429,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/list:
     get:
       tags:
@@ -399,9 +458,6 @@ paths:
       summary: Get Campaign
       description: Get current campaign state (party + session notes).
       operationId: get_campaign_campaign_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -425,6 +481,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/note:
     post:
       tags:
@@ -434,9 +493,6 @@ paths:
 
         Triggers Continuity Keeper in background to extract entities and summarize.'
       operationId: add_campaign_note_campaign_note_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -466,6 +522,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/reset:
     post:
       tags:
@@ -473,9 +532,6 @@ paths:
       summary: Reset Campaign
       description: Reset campaign to empty state.
       operationId: reset_campaign_campaign_reset_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -499,6 +555,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/summarize-session:
     post:
       tags:
@@ -537,9 +596,6 @@ paths:
       summary: Export Campaign
       description: Export complete campaign data for backup or transfer.
       operationId: export_campaign_campaign_export_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -563,6 +619,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/import:
     post:
       tags:
@@ -573,9 +632,6 @@ paths:
       description: Import campaign data from backup. Use replace_existing=true to
         overwrite.
       operationId: import_campaign_campaign_import_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -605,6 +661,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/backup:
     get:
       tags:
@@ -614,9 +673,6 @@ paths:
       summary: Download Backup
       description: Download campaign backup as JSON file.
       operationId: download_backup_campaign_backup_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -636,6 +692,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/export-db:
     get:
       tags:
@@ -645,9 +704,6 @@ paths:
       summary: Export Campaign Database
       description: Download one campaign as a standalone SQLite file.
       operationId: export_campaign_database_campaign_export_db_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -667,6 +723,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/import-db:
     post:
       tags:
@@ -676,9 +735,6 @@ paths:
       summary: Import Campaign Database
       description: Import a standalone campaign file as a new campaign or replacement.
       operationId: import_campaign_database_campaign_import_db_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -715,6 +771,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/characters/{name}/export-db:
     get:
       tags:
@@ -724,9 +783,6 @@ paths:
       summary: Export Character Database
       description: Download one hero as a standalone SQLite file.
       operationId: export_character_database_campaign__campaign_id__characters__name__export_db_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -749,6 +805,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/characters/import-db:
     post:
       tags:
@@ -758,9 +817,6 @@ paths:
       summary: Import Character Database
       description: Add a hero from a character file; existing names are rejected.
       operationId: import_character_database_campaign__campaign_id__characters_import_db_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -787,15 +843,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/npcs:
     get:
       tags:
       - campaign
       summary: List Npcs
       operationId: list_npcs_campaign_npcs_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -822,14 +878,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     post:
       tags:
       - campaign
       summary: Create Npc
       operationId: create_npc_campaign_npcs_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -859,15 +915,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/party:
     get:
       tags:
       - campaign
       summary: List Party
       operationId: list_party_campaign_party_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -894,14 +950,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     post:
       tags:
       - campaign
       summary: Add Party Member
       operationId: add_party_member_campaign_party_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -931,15 +987,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/party:
     get:
       tags:
       - campaign
       summary: List Campaign Party
       operationId: list_campaign_party_campaign__campaign_id__party_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -965,15 +1021,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/party/sync:
     post:
       tags:
       - campaign
       summary: Sync Campaign Party Member
       operationId: sync_campaign_party_member_campaign__campaign_id__party_sync_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1002,15 +1058,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/party/sync:
     post:
       tags:
       - campaign
       summary: Sync Party Member Legacy
       operationId: sync_party_member_legacy_campaign_party_sync_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: query
@@ -1040,6 +1096,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/create:
     post:
       tags:
@@ -1074,9 +1133,6 @@ paths:
       - campaign
       summary: Solo Turn
       operationId: solo_turn_campaign__campaign_id__turn_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1103,15 +1159,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/state:
     get:
       tags:
       - campaign
       summary: Solo State
       operationId: solo_state_campaign__campaign_id__state_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1132,6 +1188,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/graph:
     get:
       tags:
@@ -1140,9 +1199,6 @@ paths:
       description: 'Return the breadcrumb graph: location nodes, travel edges, and
         clock.'
       operationId: campaign_graph_campaign__campaign_id__graph_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1163,6 +1219,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/graph/edges:
     post:
       tags:
@@ -1170,9 +1229,6 @@ paths:
       summary: Campaign Graph Edge
       description: Create or update a travel edge between two known locations.
       operationId: campaign_graph_edge_campaign__campaign_id__graph_edges_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1199,6 +1255,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/move:
     post:
       tags:
@@ -1207,9 +1266,6 @@ paths:
       description: Move the party to a location, advancing the world clock and event
         log.
       operationId: campaign_move_campaign__campaign_id__move_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1236,6 +1292,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/events:
     get:
       tags:
@@ -1243,9 +1302,6 @@ paths:
       summary: Campaign Events
       description: Return the campaign's breadcrumb trail, oldest event first.
       operationId: campaign_events_campaign__campaign_id__events_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1311,6 +1367,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/encounters:
     post:
       tags:
@@ -1318,9 +1377,6 @@ paths:
       summary: Create Campaign Encounter
       description: Create any encounter kind (battle, loot, door, trap, npc).
       operationId: create_campaign_encounter_campaign__campaign_id__encounters_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1347,14 +1403,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     get:
       tags:
       - campaign
       summary: Solo Encounters
       operationId: solo_encounters_campaign__campaign_id__encounters_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1375,6 +1431,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/encounters/{encounter_id}/transition:
     post:
       tags:
@@ -1382,9 +1441,6 @@ paths:
       summary: Transition Campaign Encounter
       description: Apply one validated lifecycle transition to any encounter kind.
       operationId: transition_campaign_encounter_campaign__campaign_id__encounters__encounter_id__transition_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1417,15 +1473,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/encounters/{encounter_id}:
     get:
       tags:
       - campaign
       summary: Solo Encounter
       operationId: solo_encounter_campaign__campaign_id__encounters__encounter_id__get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1452,15 +1508,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/combat/start:
     post:
       tags:
       - campaign
       summary: Solo Combat Start
       operationId: solo_combat_start_campaign__campaign_id__combat_start_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1487,15 +1543,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/combat/end-turn:
     post:
       tags:
       - campaign
       summary: Solo Combat End Turn
       operationId: solo_combat_end_turn_campaign__campaign_id__combat_end_turn_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1516,15 +1572,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /campaign/{campaign_id}/combat/end:
     post:
       tags:
       - campaign
       summary: Solo Combat End
       operationId: solo_combat_end_campaign__campaign_id__combat_end_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -1545,23 +1601,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /health:
-    get:
-      tags:
-      - monitoring
-      - monitoring
-      summary: Health
-      description: 'Basic liveness probe - indicates the service is running.
-
-        Does NOT check dependencies.'
-      operationId: health_health_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HealthResponse'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /ready:
     get:
       tags:
@@ -1579,6 +1621,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReadinessResponse'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /health/detailed:
     get:
       tags:
@@ -1594,6 +1639,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DetailedHealthResponse'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /metrics:
     get:
       tags:
@@ -1609,6 +1657,9 @@ paths:
             text/plain:
               schema:
                 type: string
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /metrics/json:
     get:
       tags:
@@ -1624,21 +1675,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MetricsResponse'
-  /version:
-    get:
-      tags:
-      - monitoring
-      - monitoring
-      summary: Version
-      description: Version information.
-      operationId: version_version_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/VersionResponse'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /combat/resolve-strike:
     post:
       tags:
@@ -1665,6 +1704,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /combat/end-turn:
     post:
       tags:
@@ -1691,6 +1733,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /combat/scene:
     post:
       tags:
@@ -1718,6 +1763,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     get:
       tags:
       - combat
@@ -1746,6 +1794,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /encounter/generate:
     post:
       tags:
@@ -1771,6 +1822,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /map/generate:
     post:
       tags:
@@ -1796,6 +1850,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /map/fog/reveal:
     post:
       tags:
@@ -1806,15 +1863,11 @@ paths:
 
         Stateless: fog lives on the scene, so the caller sends the current fog
 
-
         and gets the updated fog back — no second fog store. Same auth as the
-
 
         rest of this router (none: ``/map/generate`` takes no API key either;
 
-
         the hub is local-only). Invalid geometry is a 400; malformed JSON
-
 
         shapes are a 422 from pydantic.'
       operationId: reveal_fog_map_fog_reveal_post
@@ -1837,6 +1890,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /voice/transcribe:
     post:
       tags:
@@ -1862,6 +1918,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /voice/speak:
     post:
       tags:
@@ -1886,15 +1945,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /api/homebrew/entities:
     get:
       tags:
       - homebrew
       summary: List Entities
       operationId: list_entities_api_homebrew_entities_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: system
         in: query
@@ -1928,14 +1987,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     post:
       tags:
       - homebrew
       summary: Create Entity
       operationId: create_entity_api_homebrew_entities_post
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       requestBody:
         required: true
         content:
@@ -1957,15 +2016,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /api/homebrew/entities/{entity_id}:
     put:
       tags:
       - homebrew
       summary: Update Entity
       operationId: update_entity_api_homebrew_entities__entity_id__put
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: entity_id
         in: path
@@ -1994,14 +2053,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     delete:
       tags:
       - homebrew
       summary: Delete Entity
       operationId: delete_entity_api_homebrew_entities__entity_id__delete
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: entity_id
         in: path
@@ -2022,15 +2081,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /api/campaigns/{campaign_id}/rule-overrides:
     get:
       tags:
       - homebrew
       summary: List Overrides
       operationId: list_overrides_api_campaigns__campaign_id__rule_overrides_get
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -2055,15 +2114,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
   /api/campaigns/{campaign_id}/rule-overrides/{target_entity_id}:
     put:
       tags:
       - homebrew
       summary: Set Override
       operationId: set_override_api_campaigns__campaign_id__rule_overrides__target_entity_id__put
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -2098,14 +2157,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
     delete:
       tags:
       - homebrew
       summary: Delete Override
       operationId: delete_override_api_campaigns__campaign_id__rule_overrides__target_entity_id__delete
-      security:
-      - HTTPBearer: []
-      - APIKeyHeader: []
       parameters:
       - name: campaign_id
         in: path
@@ -2132,6 +2191,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+      - APIKeyHeader: []
 components:
   schemas:
     AskRequest:
@@ -2991,6 +3053,60 @@ components:
             maxItems: 500
           - type: 'null'
           title: Decisions
+        encounters:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Encounters
+        campaign_events:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Campaign Events
+        location_edges:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Location Edges
+        combatants:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Combatants
+        campaign_turns:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Campaign Turns
+        solo_state:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Solo State
         replace_existing:
           type: boolean
           title: Replace Existing
@@ -4190,7 +4306,7 @@ components:
           items:
             $ref: '#/components/schemas/MissedQuery'
           type: array
-          maxItems: 200
+          maxItems: 50
           title: Queries
       type: object
       required:
@@ -4639,29 +4755,6 @@ components:
       - y
       - rot
       title: PropResponse
-    RulerResponse:
-      properties:
-        start:
-          $ref: '#/components/schemas/PointResponse'
-        end:
-          $ref: '#/components/schemas/PointResponse'
-        measurement:
-          type: string
-          title: Measurement
-          default: ''
-        style:
-          type: string
-          title: Style
-          default: FILLED
-        layer:
-          type: string
-          title: Layer
-          default: RULER
-      type: object
-      required:
-      - start
-      - end
-      title: RulerResponse
     ReadinessResponse:
       properties:
         status:
@@ -4706,6 +4799,29 @@ components:
       - name
       - content
       title: RuleHit
+    RulerResponse:
+      properties:
+        start:
+          $ref: '#/components/schemas/PointResponse'
+        end:
+          $ref: '#/components/schemas/PointResponse'
+        measurement:
+          type: string
+          title: Measurement
+          default: ''
+        style:
+          type: string
+          title: Style
+          default: FILLED
+        layer:
+          type: string
+          title: Layer
+          default: RULER
+      type: object
+      required:
+      - start
+      - end
+      title: RulerResponse
     RulesSearchResponse:
       properties:
         query:
@@ -5149,6 +5265,10 @@ components:
           type: string
           title: Kind
           default: other
+        backend:
+          type: string
+          title: Backend
+          default: offline
       type: object
       required:
       - campaign_id
@@ -5202,7 +5322,9 @@ components:
           type: string
           title: Platform
         build_date:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Build Date
       type: object
       required:
@@ -5211,7 +5333,6 @@ components:
       - ollama_model
       - python_version
       - platform
-      - build_date
       title: VersionResponse
     ZoneResponse:
       properties:
