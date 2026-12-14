@@ -74,3 +74,53 @@ def open_db(path: str | os.PathLike[str]) -> sqlite3.Connection:
         conn.close()
         raise
     return conn
+
+
+#: Page cache for connections opened with :func:`connect`: 64 MiB
+#: (negative = KiB).
+CACHE_SIZE_KIB = -64000
+
+
+def connect(
+    path: str | os.PathLike[str],
+    *,
+    read_only: bool = False,
+    timeout: float = 5.0,
+) -> sqlite3.Connection:
+    """Open a SQLite connection with the production PRAGMAs (audit M1).
+
+    Used where a caller wants a fixed busy wait or a read-only open
+    rather than :func:`open_db`'s settings-driven read-write connection.
+    ``timeout`` is the busy wait in seconds and is also applied as the
+    ``busy_timeout`` PRAGMA in milliseconds.
+
+    Read-only opens use a ``mode=ro`` URI, so a missing file raises
+    instead of being created, and they set only the per-connection read
+    settings (``busy_timeout`` and ``cache_size``); journal mode,
+    ``synchronous`` and ``foreign_keys`` are write-path settings and the
+    file's persistent journal mode is left alone.
+    """
+    busy_timeout_ms = max(1, int(timeout * 1000))
+    if read_only:
+        uri = Path(os.fspath(path)).resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=timeout)
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
+            conn.execute(f"PRAGMA cache_size = {CACHE_SIZE_KIB}")
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+    path = os.fspath(path)
+    conn = sqlite3.connect(path, timeout=timeout)
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
+        if path != ":memory:" and not path.startswith("file::memory:"):
+            _ensure_wal(conn, path)
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(f"PRAGMA cache_size = {CACHE_SIZE_KIB}")
+    except BaseException:
+        conn.close()
+        raise
+    return conn

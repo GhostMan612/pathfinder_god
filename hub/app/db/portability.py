@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.db.connect import connect as connect_db
 from app.db.connect import open_db
 
 logger = logging.getLogger(__name__)
@@ -111,8 +112,11 @@ def _insert_row(
 
 
 def _create_standalone(path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+    conn = connect_db(path)
     conn.row_factory = sqlite3.Row
+    # Foreign keys stay OFF while the file is built: rows are inserted in
+    # table order, so a child can land before its parent row exists. The
+    # finished file is proven by foreign_key_check in _read_export_bytes.
     conn.execute("PRAGMA foreign_keys = OFF")
     conn.executescript(_schema_sql())
     conn.execute(
@@ -160,17 +164,31 @@ def _read_export_bytes(conn: sqlite3.Connection) -> bytes:
     integrity = conn.execute("PRAGMA integrity_check").fetchone()
     if integrity is None or integrity[0] != "ok":
         raise PortabilityError("exported file failed integrity_check")
-    path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
-    conn.close()
+    source_path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    # VACUUM INTO, not a raw read of the built file's bytes: under WAL the
+    # -wal file can hold uncheckpointed writes, so copying the .db file
+    # alone is stale/corrupt. VACUUM INTO writes a complete, compacted,
+    # self-contained copy (N7). The target must not exist yet.
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as handle:
+        vacuum_path = Path(handle.name)
+    vacuum_path.unlink(missing_ok=True)
     try:
-        return path.read_bytes()
+        conn.execute("VACUUM INTO ?", (str(vacuum_path),))
+    except Exception:
+        vacuum_path.unlink(missing_ok=True)
+        raise
     finally:
-        path.unlink(missing_ok=True)
+        conn.close()
+    try:
+        return vacuum_path.read_bytes()
+    finally:
+        vacuum_path.unlink(missing_ok=True)
+        source_path.unlink(missing_ok=True)
 
 
 def export_campaign_db(repo: Any, campaign_id: int) -> bytes:
     """Build a standalone SQLite file for one campaign."""
-    with closing(open_db(repo.db_path)) as source:
+    with closing(connect_db(repo.db_path, read_only=True)) as source:
         source.row_factory = sqlite3.Row
         campaign = source.execute(
             "SELECT * FROM campaigns WHERE id = ?", (campaign_id,)
@@ -226,9 +244,15 @@ def export_campaign_db(repo: Any, campaign_id: int) -> bytes:
 
 def _load_export(path: str) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     # The file came from a client (WO-08): open it read-only, and with
-    # trusted_schema off so views and triggers in it cannot call SQL functions
-    # with side effects while we read.
-    conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    # trusted_schema off below so views and triggers in it cannot call SQL
+    # functions with side effects while we read. A read-only open of a
+    # missing file raises instead of creating an empty one; that and a
+    # non-database file both become PortabilityError, the clean 400 the
+    # callers promise.
+    try:
+        conn = connect_db(path, read_only=True)
+    except sqlite3.DatabaseError as exc:
+        raise PortabilityError(f"not a valid SQLite file: {exc}") from exc
     conn.row_factory = sqlite3.Row
     try:
         try:
@@ -387,7 +411,6 @@ def import_campaign_db(
 
     with closing(open_db(repo.db_path)) as dest:
         dest.row_factory = sqlite3.Row
-        dest.execute("PRAGMA foreign_keys = ON")
         if replace_existing:
             dest.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
             dest.execute(
@@ -647,7 +670,7 @@ def _mentions_name(text: str | None, name: str) -> bool:
 
 def export_character_db(repo: Any, campaign_id: int, name: str) -> bytes:
     """Build a standalone file for one hero, party row, items, and decisions."""
-    with closing(open_db(repo.db_path)) as source:
+    with closing(connect_db(repo.db_path, read_only=True)) as source:
         source.row_factory = sqlite3.Row
         campaign = source.execute(
             "SELECT * FROM campaigns WHERE id = ?", (campaign_id,)
@@ -777,7 +800,6 @@ def import_character_db(
     try:
         with closing(open_db(repo.db_path)) as dest:
             dest.row_factory = sqlite3.Row
-            dest.execute("PRAGMA foreign_keys = ON")
             conflict = dest.execute(
                 "SELECT 1 FROM party_members WHERE campaign_id = ? AND name = ? "
                 "UNION SELECT 1 FROM combatants WHERE campaign_id = ? AND name = ?",
