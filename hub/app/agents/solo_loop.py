@@ -319,6 +319,19 @@ class TurnOutcomeModel(BaseModel):
     choices: list[str] = Field(default_factory=list, max_length=3)
 
 
+class NarrationUnavailable(RuntimeError):
+    """The model did not narrate; the caller uses its offline text.
+
+    Raised when the orchestrator answered from a fallback tier (for example
+    raw rule excerpts while Ollama is down). That text is not narration, so
+    it must never be shown or stored as story (audit M14).
+    """
+
+    def __init__(self, backend: str) -> None:
+        super().__init__(f"narration unavailable (backend={backend})")
+        self.backend = backend
+
+
 @dataclass
 class TurnResult:
     campaign_id: int
@@ -338,6 +351,8 @@ class TurnResult:
     kind: str = "other"
     encounter: dict | None = None
     processor_choice: dict | None = None
+    # "ollama" when the model narrated, "offline" for the built-in text.
+    backend: str = "offline"
 
     def to_dict(self) -> dict:
         return {
@@ -358,6 +373,7 @@ class TurnResult:
             "kind": self.kind,
             "encounter": self.encounter,
             "processor_choice": self.processor_choice,
+            "backend": self.backend,
         }
 
 
@@ -735,6 +751,11 @@ class SoloLoop:
             )
             if text and text.strip():
                 return text.strip()
+        except NarrationUnavailable as exc:
+            logger.warning(
+                "GM narration unavailable (backend=%s, campaign_id=new); using offline narration",
+                exc.backend,
+            )
         except Exception as exc:
             logger.warning("Opening narration failed: %s", exc)
         hero_bit = f"{hero}, you" if hero else "You"
@@ -749,6 +770,9 @@ class SoloLoop:
             result = await self._orchestrator.generate(
                 prompt=prompt, edition="2e", mode=None, campaign_id=campaign_id
             )
+            backend = getattr(result, "backend", "ollama")
+            if backend != "ollama":
+                raise NarrationUnavailable(backend)
             return result.answer
         return await self.llm.generate(
             prompt=prompt,
@@ -1006,7 +1030,7 @@ class SoloLoop:
         )
 
         # ── Narration ──
-        narration = await self._narrate_turn(
+        narration, narration_backend = await self._narrate_turn(
             campaign_id,
             action,
             kind,
@@ -1101,9 +1125,12 @@ class SoloLoop:
                 else None
             ),
             processor_choice=choice,
+            backend=narration_backend,
         )
         for chunk in _narration_chunks(narration):
-            await _emit_turn_event(emit, {"type": "narration", "text": chunk})
+            await _emit_turn_event(
+                emit, {"type": "narration", "text": chunk, "backend": narration_backend}
+            )
         await _emit_turn_event(emit, {"type": "end", "result": result.to_dict()})
         return result
 
@@ -2224,7 +2251,8 @@ class SoloLoop:
         notes: list[str],
         state: Any,
         deadline: float | None = None,
-    ) -> str:
+    ) -> tuple[str, str]:
+        """Return (narration, backend): "ollama" or "offline"."""
         hint = outcome.narration_hint if outcome is not None else ""
         prompt = (
             "You are the Pathfinder GM narrating one solo turn. "
@@ -2246,7 +2274,13 @@ class SoloLoop:
                 timeout=remaining,
             )
             if text and text.strip():
-                return text.strip()
+                return text.strip(), "ollama"
+        except NarrationUnavailable as exc:
+            logger.warning(
+                "GM narration unavailable (backend=%s, campaign_id=%s); using offline narration",
+                exc.backend,
+                campaign_id,
+            )
         except asyncio.TimeoutError:
             logger.warning(
                 "Solo turn narration timed out after %.2fs",
@@ -2259,13 +2293,13 @@ class SoloLoop:
             return (
                 f"Your strike lands on {change['name']}, leaving it at "
                 f"{change['hp']} of {change['max_hp']} HP. What do you do?"
-            )
+            ), "offline"
         if dice_rolls:
             return (
                 f"The dice settle: {dice_rolls[0].get('total')}. "
                 f"{' '.join(notes) or ''} What do you do?"
-            )
-        return f"You press on. {' '.join(notes) or ''} What do you do?"
+            ), "offline"
+        return f"You press on. {' '.join(notes) or ''} What do you do?", "offline"
 
     # ── Combat lifecycle ──────────────────────────────────────
 

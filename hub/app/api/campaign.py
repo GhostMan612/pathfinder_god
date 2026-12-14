@@ -1319,6 +1319,9 @@ class TurnResponse(BaseModel):
     seed: int
     source: str = "fallback"
     kind: str = "other"
+    # "ollama" when the model narrated; "offline" means built-in text, so a
+    # client can show that the GM is offline (WO-06).
+    backend: str = "offline"
 
 
 class CampaignEncounterResponse(BaseModel):

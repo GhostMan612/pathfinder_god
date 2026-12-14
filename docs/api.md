@@ -197,7 +197,7 @@ Event order and shapes:
 {type: "encounter", encounter, activated, instant, note}  # when detected
 {type: "conditions", conditions[]}
 {type: "status", stage: "narrating"}  # before the LLM narration phase
-{type: "narration", text}*          # sentence chunks
+{type: "narration", text, backend}* # sentence chunks; backend "ollama" | "offline"
 {type: "end", result: TurnResult}   # result.encounter mirrors the frame
 | {type: "error", message}
 ```
@@ -207,7 +207,11 @@ turns alike; clients that do not recognise it ignore it. It marks the start of
 the LLM phase so a slow local model is not mistaken for a dead Hub. That phase
 is bounded by `PFGOD_LLM_TURN_BUDGET_S` (default 30s): a stalled or failing
 local model falls back to deterministic narration and the turn still ends with
-`end`; no new frame type is introduced for the fallback.
+`end`; no new frame type is introduced for the fallback. Each `narration`
+frame, and `result.backend` (also on the REST turn response), says whether the
+model narrated (`"ollama"`) or the hub used its built-in text (`"offline"`), so
+a client can show that the GM is offline. When Ollama is down the hub never
+shows or stores its own prompt or a rules-search fallback as narration.
 
 The resolver, RNG, and persisted state are identical to
 `POST /campaign/{campaign_id}/turn`. A non-opted-in connection remains an

@@ -813,7 +813,8 @@ class LLMOrchestrator:
             for h in hits
         ]
 
-        self._record_live_note(original_prompt, answer, campaign_id)
+        # No live note: fallback text is not the GM's answer, and session
+        # notes feed later prompts (audit M14).
         return LLMResult(
             answer=answer,
             backend="raw-excerpts",
@@ -1161,6 +1162,7 @@ class LLMOrchestrator:
         system = self._build_system_prompt(mode, edition) + self._campaign_block(campaign_id)
         original_prompt = prompt
         acc = []
+        fell_back = False
 
         try:
             context: list[dict] = []
@@ -1251,11 +1253,13 @@ class LLMOrchestrator:
 
         except Exception:
             logger.exception("Ollama stream failed")
+            # Search the player's own words, never the RAG/system prompt, and
+            # keep the fallback out of the session notes (audit M14).
+            fell_back = True
             try:
                 from app.rag.raw_fallback import search_rules
-                hits = await search_rules(prompt, edition=edition, limit=5, repo=self.repo)
-                text = self._format_raw_excerpts(hits, prompt)
-                acc.append(text)
+                hits = await search_rules(original_prompt, edition=edition, limit=5, repo=self.repo)
+                text = self._format_raw_excerpts(hits, original_prompt)
                 yield ("raw-excerpts", text)
             except Exception:
                 # Logged in full, yielded generically: the previous f"[Error:
@@ -1264,7 +1268,7 @@ class LLMOrchestrator:
                 logger.exception("raw fallback also failed")
                 yield ("error", "An internal error occurred.")
 
-        if acc:
+        if acc and not fell_back:
             self._record_live_note(original_prompt, "".join(acc), campaign_id)
 
     # ══════════════════════════════════════════════════════════════
