@@ -36,6 +36,9 @@ include = ["app*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "keyless: run with no API key configured, the way a fresh install starts",
+]
 # pytest-asyncio leaves its loop scope unset by default, which emits a
 # PytestDeprecationWarning every run and changes meaning in a future release.
 asyncio_default_fixture_loop_scope = "function"
