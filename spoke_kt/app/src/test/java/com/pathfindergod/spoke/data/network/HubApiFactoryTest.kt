@@ -188,6 +188,8 @@ class HubApiFactoryTest {
         const val URL_1 = "https://192.168.1.5:8000"
         const val URL_2 = "https://192.168.1.6:8000"
         const val PIN_A = "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-        const val PIN_B = "sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+        // Canonical base64: OkHttp decodes a pin and re-encodes it, so a
+        // string whose padding bits are set (like 43 Bs) reads back differently.
+        const val PIN_B = "sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="
     }
 }
