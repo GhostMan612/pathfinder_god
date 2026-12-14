@@ -20,7 +20,6 @@ from app.agents.npc_compiler import NPCCompilerAgent
 from app.agents.rules_lawyer import RulesLawyerAgent
 from app.agents.world_builder import WorldBuilderAgent
 from app.api.deps import get_repo
-from app.api.security import require_auth
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.ollama_client import OllamaClient
@@ -143,7 +142,6 @@ async def build_character_endpoint(
 async def build_npc_endpoint(
     request: BuildNPCRequest,
     repo: CampaignRepository = Depends(get_repo),
-    user: dict = Depends(require_auth),
 ) -> BuildNPCResponse:
     agent = NPCCompilerAgent(repo)
     try:
@@ -212,7 +210,6 @@ async def build_boss_endpoint(request: BuildMonsterRequest) -> BuildMonsterRespo
 async def build_world_endpoint(
     request: BuildWorldRequest,
     repo: CampaignRepository = Depends(get_repo),
-    user: dict = Depends(require_auth),
 ) -> BuildWorldResponse:
     settings = get_settings()
     llm = OllamaClient(settings.ollama_host)

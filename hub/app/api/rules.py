@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_repo
-from app.api.security import require_auth
 from app.db.repository import CampaignRepository
 from app.rag import misslog
 from app.rag.fetch_one import fetch_one
@@ -94,7 +93,6 @@ class MissedListResponse(BaseModel):
 @router.post("/fetch", response_model=RuleHit)
 async def fetch_missing_rule(
     body: FetchRequest,
-    user: dict = Depends(require_auth),
 ) -> RuleHit:
     """On-demand scrape: fetch one missing term into the DB, permanently.
 

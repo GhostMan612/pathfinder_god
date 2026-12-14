@@ -25,6 +25,9 @@ from app.config import Settings, get_settings
 from app.db.repository import CampaignRepository
 
 router = APIRouter(tags=["monitoring"])
+# Liveness and version only. main.py mounts `router` behind require_access
+# and this one without it, so a Docker healthcheck still works with a key set.
+public_router = APIRouter(tags=["monitoring"])
 
 
 # ─── Response Models ───
@@ -237,7 +240,7 @@ async def check_disk_space() -> tuple[bool, str]:
 
 # ─── Endpoints ───
 
-@router.get("/health", response_model=HealthResponse, tags=["monitoring"])
+@public_router.get("/health", response_model=HealthResponse, tags=["monitoring"])
 async def health(settings: Settings = Depends(get_settings)):
     """
     Basic liveness probe - indicates the service is running.
@@ -433,7 +436,7 @@ async def metrics_json():
     return MetricsResponse(**get_metrics())
 
 
-@router.get("/version", tags=["monitoring"], response_model=VersionResponse)
+@public_router.get("/version", tags=["monitoring"], response_model=VersionResponse)
 async def version(settings: Settings = Depends(get_settings)) -> VersionResponse:
     """Version information."""
     return VersionResponse(

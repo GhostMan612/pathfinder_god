@@ -5,10 +5,13 @@
 
 """
 Security middleware and authentication for production FastAPI deployment.
-Includes JWT authentication, API key validation, rate limiting, and security headers.
+Includes the hub's single access rule (API key, or loopback when keyless),
+rate limiting, and security headers. There is no JWT path: the hub issues
+no tokens, so a Bearer value is read as an API key.
 """
 from __future__ import annotations
 
+import enum
 import hashlib
 import ipaddress
 import logging
@@ -18,10 +21,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
-import jwt
-from fastapi import Depends, HTTPException, Request, Response, WebSocket
-from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import HTTPException, Request, Response, WebSocket, WebSocketException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp
 
@@ -29,7 +31,6 @@ from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-ALGORITHM = "HS256"
 API_KEY_HEADER_NAME = "X-API-Key"
 AUTHORIZATION_HEADER = "Authorization"
 
@@ -43,51 +44,109 @@ def verify_api_key(api_key: str, hashed: str) -> bool:
     return secrets.compare_digest(hash_api_key(api_key), hashed)
 
 
-def websocket_authorized(websocket: WebSocket) -> bool:
-    """Websocket auth, enforced only when a key is configured.
+class AccessDecision(enum.Enum):
+    """Outcome of the one access rule every route goes through."""
 
-    HTTP Depends helpers cannot be reused on a WebSocket scope, and keyless
-    local installs are a supported mode. When the operator has configured a
-    key, state-changing websocket frames must present it as X-API-Key, a
-    bearer token, or the ``api_key`` query parameter.
+    ALLOW = "allow"
+    DENY_401 = "deny_401"  # credentials missing or not a valid key
+    DENY_403 = "deny_403"  # keyless hub, caller is not this machine
+
+
+KEYLESS_LAN_DETAIL = "LAN access needs PFGOD_API_KEY_SHA256"
+AUTH_REQUIRED_DETAIL = "Invalid authentication credentials"
+
+
+def is_loopback_host(host: str | None) -> bool:
+    """True for 127.0.0.0/8 and ::1 (the emulator arrives as loopback too)."""
+    if not host:
+        return False
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def presented_key(headers, query_params=None) -> str:
+    """The key a caller presented: X-API-Key, else ``Bearer <key>``.
+
+    A Bearer value is an API key, never a JWT: the hub issues no tokens.
+    ``query_params`` is read only for websockets, whose browser API cannot
+    set headers; HTTP keys never travel in URLs.
     """
-    expected = (get_settings().api_key_sha256 or "").strip()
-    if not expected:
-        return True
-    key = (
-        websocket.headers.get(API_KEY_HEADER_NAME)
-        or websocket.query_params.get("api_key")
-        or ""
-    )
-    auth = websocket.headers.get(AUTHORIZATION_HEADER) or ""
-    if not key and auth.lower().startswith("bearer "):
-        key = auth[7:].strip()
-    return bool(key) and verify_api_key(key, expected)
-
-
-def _require_secret_key(settings: Settings) -> str:
-    key = settings.secret_key or ""
-    if len(key) < 32:
-        raise RuntimeError("PFGOD_SECRET_KEY must be at least 32 characters")
+    key = headers.get(API_KEY_HEADER_NAME) or ""
+    if not key:
+        auth = headers.get(AUTHORIZATION_HEADER) or ""
+        if auth.lower().startswith("bearer "):
+            key = auth[7:].strip()
+    if not key and query_params is not None:
+        key = query_params.get("api_key") or ""
     return key
 
 
-def decode_token(token: str, settings: Settings | None = None) -> dict:
-    if settings is None:
-        settings = get_settings()
+def access_decision(
+    client_host: str | None,
+    api_key: str,
+    settings: Settings,
+) -> AccessDecision:
+    """The single access rule (WO-01).
 
-    _require_secret_key(settings)
-    try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
-        if payload.get("type") != "access":
-            raise HTTPException(status_code=401, detail="Invalid token type")
-        return payload
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except HTTPException:
-        raise
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+    - Key configured: a valid key is required, from any peer.
+    - No key configured: only this machine's loopback gets in; every other
+      peer is refused with 403 so a fresh install is never open to the LAN.
+    """
+    expected = (settings.api_key_sha256 or "").strip()
+    if expected:
+        if api_key and verify_api_key(api_key, expected):
+            return AccessDecision.ALLOW
+        return AccessDecision.DENY_401
+    if is_loopback_host(client_host):
+        return AccessDecision.ALLOW
+    return AccessDecision.DENY_403
+
+
+def _principal(api_key: str, decision: AccessDecision) -> dict:
+    if api_key and decision is AccessDecision.ALLOW and (get_settings().api_key_sha256 or "").strip():
+        return {"type": "api_key", "key": api_key[:8] + "..."}
+    return {"type": "local"}
+
+
+async def require_access(conn: HTTPConnection) -> dict:
+    """FastAPI dependency for HTTP and websocket routes alike.
+
+    Raises 401/403 on HTTP; on a websocket it closes the handshake with
+    1008 before the endpoint's accept() runs.
+    """
+    is_ws = conn.scope.get("type") == "websocket"
+    key = presented_key(conn.headers, conn.query_params if is_ws else None)
+    client_host = conn.client.host if conn.client else None
+    decision = access_decision(client_host, key, get_settings())
+    if decision is AccessDecision.ALLOW:
+        return _principal(key, decision)
+    if is_ws:
+        raise WebSocketException(code=1008, reason="authentication required")
+    if decision is AccessDecision.DENY_403:
+        raise HTTPException(status_code=403, detail=KEYLESS_LAN_DETAIL)
+    raise HTTPException(
+        status_code=401,
+        detail=AUTH_REQUIRED_DETAIL,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+# Existing `Depends(require_auth)` call sites keep working unchanged.
+require_auth = require_access
+
+
+def ws_access_ok(websocket: WebSocket) -> bool:
+    """The same rule for code that checks a websocket by hand."""
+    key = presented_key(websocket.headers, getattr(websocket, "query_params", None))
+    peer = getattr(websocket, "client", None)
+    client_host = peer.host if peer else None
+    return access_decision(client_host, key, get_settings()) is AccessDecision.ALLOW
+
+
+# Kept as a name for older imports; it is the shared rule now.
+websocket_authorized = ws_access_ok
 
 
 class RateLimiter:
@@ -147,57 +206,6 @@ class RateLimiter:
 
 _api_rate_limiter = RateLimiter(requests=100, window_seconds=60)
 _auth_rate_limiter = RateLimiter(requests=10, window_seconds=300)
-
-
-security = HTTPBearer(auto_error=False)
-api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
-
-
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    api_key: str | None = Depends(api_key_header),
-    settings: Settings = Depends(get_settings)
-) -> dict:
-    """Extract and validate user identity from JWT or API key."""
-    
-    if api_key:
-        # This used to be `if api_key.startswith("pfg_"): return ...`, so any
-        # string beginning with pfg_ authenticated as a valid principal.
-        # The hash check below replaced it; verify_api_key is live here and
-        # in the face/voice websocket auth paths, and /campaign/export is
-        # now gated by require_auth.
-        expected = (settings.api_key_sha256 or "").strip()
-        if not expected:
-            raise HTTPException(
-                status_code=401,
-                detail="API-key authentication is not configured",
-            )
-        if verify_api_key(api_key, expected):
-            return {"type": "api_key", "key": api_key[:8] + "..."}
-        raise HTTPException(status_code=403, detail="Invalid API key")
-    
-    if credentials:
-        try:
-            payload = decode_token(credentials.credentials)
-            return {
-                "type": "jwt",
-                "sub": payload.get("sub"),
-                "exp": payload.get("exp"),
-                "token_type": payload.get("type", "access")
-            }
-        except HTTPException:
-            pass
-    
-    raise HTTPException(
-        status_code=401,
-        detail="Invalid authentication credentials",
-        headers={"WWW-Authenticate": "Bearer"}
-    )
-
-
-async def require_auth(user: dict = Depends(get_current_user)) -> dict:
-    """Dependency that requires authentication."""
-    return user
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -637,10 +645,14 @@ def create_error_response(
 __all__ = [
     "hash_api_key",
     "verify_api_key",
-    "websocket_authorized",
-    "decode_token",
-    "get_current_user",
+    "AccessDecision",
+    "access_decision",
+    "is_loopback_host",
+    "presented_key",
+    "require_access",
     "require_auth",
+    "ws_access_ok",
+    "websocket_authorized",
     "RateLimiter",
     "RateLimitMiddleware",
     "_api_rate_limiter",

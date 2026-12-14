@@ -34,6 +34,8 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
+from app.api.security import ws_access_ok
+
 try:  # optional ASR
     from faster_whisper import WhisperModel
 
@@ -179,29 +181,6 @@ class LocalAgreementState:
         return text, confirmed_text, unstable_text
 
 
-def _ws_authorized(websocket: WebSocket) -> bool:
-    """Websocket auth, enforced only when a key is actually configured.
-
-    get_current_user is an HTTP Depends helper and cannot be reused here, and
-    the hub is a local-only app whose Command Center and Spoke clients send no
-    credentials at all. Gating unconditionally would break both of them on a
-    default install (api_key_sha256 is ""), so this enforces when configured
-    and stays open when the operator has deliberately chosen keyless LAN.
-    """
-    from app.config import get_settings
-
-    expected = (get_settings().api_key_sha256 or "").strip()
-    if not expected:
-        return True
-    from app.api.security import verify_api_key
-
-    key = websocket.headers.get("X-API-Key") or websocket.query_params.get("api_key") or ""
-    auth = websocket.headers.get("Authorization") or ""
-    if not key and auth.lower().startswith("bearer "):
-        key = auth[7:].strip()
-    return bool(key) and verify_api_key(key, expected)
-
-
 def _get_model():
     global _ASR_MODEL
     if _ASR_MODEL is None:
@@ -251,7 +230,7 @@ async def asr_stream(websocket: WebSocket) -> None:
     `type` and `text` keep their original shape; `confirmed`/`unstable` are
     additive so older clients are unaffected.
     """
-    if not _ws_authorized(websocket):
+    if not ws_access_ok(websocket):
         await websocket.close(code=1008, reason="authentication required")
         return
 

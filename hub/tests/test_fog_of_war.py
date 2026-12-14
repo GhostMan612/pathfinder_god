@@ -274,10 +274,12 @@ class TestRevealEndpoint:
         assert "/map/fog/reveal" in schema["paths"]
         assert "post" in schema["paths"]["/map/fog/reveal"]
 
-    def test_reveal_matches_router_auth_like_generate(self, client):
-        # The maps router carries no per-route auth dep, same as
-        # /map/generate: an unauthenticated call succeeds.
+    def test_reveal_needs_the_key_like_every_map_route(self, client, authenticated_client):
+        # WO-01: the maps router is guarded at mount time, so an anonymous
+        # reveal is refused and the same call with the key succeeds.
         response = client.post("/map/fog/reveal", json=_reveal_payload())
+        assert response.status_code == 401, response.text
+        response = authenticated_client.post("/map/fog/reveal", json=_reveal_payload())
         assert response.status_code == 200, response.text
 
     def test_unknown_fog_route_is_404(self, authenticated_client):

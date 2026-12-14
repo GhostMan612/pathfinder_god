@@ -26,7 +26,7 @@ from app.agents.processors import (
 from app.agents.solo_loop import SoloLoop
 from app.api.campaign import build_solo_loop
 from app.api.deps import get_repo
-from app.api.security import websocket_authorized
+from app.api.security import ws_access_ok
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.orchestrator import LLMOrchestrator
@@ -171,7 +171,7 @@ async def stream_endpoint(
             return
 
         if "action" in data and ("campaign_id" in data or data.get("type") == "turn"):
-            if not websocket_authorized(websocket):
+            if not ws_access_ok(websocket):
                 await websocket.send_json(
                     StreamEvent(type="error", message="Unauthorized.").model_dump()
                 )
@@ -220,7 +220,7 @@ async def stream_endpoint(
                         ).model_dump()
                     )
                     return None
-                if not websocket_authorized(websocket):
+                if not ws_access_ok(websocket):
                     await _emit_turn_ws(
                         StreamEvent(
                             type="resume_error",

@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 
 from app.agents.monster_builder import MonsterBuilderAgent
 
+TEST_API_KEY = "pfg_test_key_12345"  # matches conftest.TEST_API_KEY
+
 VALID_MONSTER = {
     "name": "SAMPLE GRAVEHOUND",
     "level": 5,
@@ -138,7 +140,9 @@ class TestMonsterEndpoints:
             return json.dumps(VALID_MONSTER)
 
         monkeypatch.setattr(OllamaClient, "generate", fake_generate)
-        return TestClient(create_app(), base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
+        client = TestClient(create_app(), base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
+        client.headers["X-API-Key"] = TEST_API_KEY
+        return client
 
     def test_generate_monster_endpoint(self, tmp_path: Path, monkeypatch):
         client = self._client(tmp_path, monkeypatch)

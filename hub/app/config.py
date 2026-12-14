@@ -127,12 +127,13 @@ class Settings(BaseSettings):
     environment: str = "local"
 
     # --- Auth ---
-    # Referenced by app/api/security.py for JWT signing. It was also missing,
-    # so every Bearer-token request raised AttributeError and returned 500
-    # instead of 401. Empty means "JWT signing disabled"; generate one with:
-    # python -c "import secrets;print(secrets.token_urlsafe(48))"
+    # DEPRECATED and unused. It signed JWTs, but the hub never issued any
+    # token and a Bearer request with this unset raised a 500 (audit M1).
+    # The JWT path is gone; a Bearer value is now read as an API key. Kept
+    # only so an existing .env that sets PFGOD_SECRET_KEY still loads.
     secret_key: str = ""
-    # SHA-256 of the API key clients must present. Empty disables API-key auth.
+    # SHA-256 of the API key clients must present. Empty means keyless: only
+    # this machine's loopback may call the hub (app/api/security.py).
     api_key_sha256: str = ""
 
     

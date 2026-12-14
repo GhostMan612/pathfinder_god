@@ -8,7 +8,7 @@ FastAPI application factory for Pathfinder God Hub.
 """
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
@@ -33,6 +33,7 @@ from app.api.security import (
     RateLimitMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
+    require_access,
 )
 from app.config import settings
 from app.db.repository import CampaignRepository
@@ -127,23 +128,35 @@ def create_app() -> FastAPI:
     )
 
     # Routers
-    # /health is served by monitoring.router (HealthResponse has six fields and
+    # One access rule for every route (WO-01): each router is mounted behind
+    # require_access, except the short public list below. require_access is
+    # the single place that decides; no router keeps its own key check.
+    #   public: GET /health, GET /version (monitoring.public_router)
+    #           GET /, GET|POST /play/login, /play/static/* (face.public_router)
+    # The face's own pages sit behind face.require_face_access instead, which
+    # is the same rule plus the login cookie, so a browser lands on the login
+    # page rather than a bare 401.
+    #
+    # /health is served by monitoring (HealthResponse has six fields and
     # matches shared/openapi.yaml). app.api.health used to register a second,
     # four-field /health ahead of it, which is the one that won.
-    app.include_router(ask.router)
-    app.include_router(ask.stream_router)
-    app.include_router(loot.router)
-    app.include_router(generate.router)
-    app.include_router(rules.router)
-    app.include_router(campaign.router)
-    app.include_router(monitoring.router)
-    app.include_router(combat.router)
-    app.include_router(encounter.router)
-    app.include_router(maps.router)
-    app.include_router(stage.router)
+    guarded = [Depends(require_access)]
+    app.include_router(monitoring.public_router)
+    app.include_router(face.public_router)
+    app.include_router(ask.router, dependencies=guarded)
+    app.include_router(ask.stream_router, dependencies=guarded)
+    app.include_router(loot.router, dependencies=guarded)
+    app.include_router(generate.router, dependencies=guarded)
+    app.include_router(rules.router, dependencies=guarded)
+    app.include_router(campaign.router, dependencies=guarded)
+    app.include_router(monitoring.router, dependencies=guarded)
+    app.include_router(combat.router, dependencies=guarded)
+    app.include_router(encounter.router, dependencies=guarded)
+    app.include_router(maps.router, dependencies=guarded)
+    app.include_router(stage.router, dependencies=guarded)
     app.include_router(face.router)
-    app.include_router(voice.router)
-    app.include_router(homebrew.router)
+    app.include_router(voice.router, dependencies=guarded)
+    app.include_router(homebrew.router, dependencies=guarded)
 
     # loot.router was registered twice (lines 80 and 88). FastAPI emitted
     #   UserWarning: Duplicate Operation ID generate_loot_generate_loot_post

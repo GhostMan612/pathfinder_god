@@ -94,11 +94,12 @@ def test_public_ip_origin_rejected(client):
     assert r.status_code == 403
 
 
-def test_websocket_missing_origin_allowed(client):
+def test_websocket_missing_origin_allowed(authenticated_client):
     """Browsers and native clients without an Origin still connect."""
     # Starlette's TestClient hardcodes ws://testserver for WS connects, so
     # the loopback Host must be sent explicitly (see the harness note above).
-    with client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}):
+    # /stream needs the key since WO-01, so the keyed client is used here.
+    with authenticated_client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}):
         pass
 
 

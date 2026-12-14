@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.api.deps import get_repo
 from app.config import Settings, get_settings
@@ -531,17 +532,13 @@ def test_ws_turn_auth_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     try:
         client = TestClient(main.app, base_url="http://127.0.0.1:8000")
 
-        with client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}) as ws:
-            ws.send_json(
-                {
-                    "type": "turn",
-                    "campaign_id": 1,
-                    "action": "I look around",
-                }
-            )
-            msg = ws.receive_json()
-            assert msg["type"] == "error"
-            assert msg["message"] == "Unauthorized."
+        # WO-01: the socket is refused at the handshake, before any turn runs.
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_info,
+            client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}),
+        ):
+            pass
+        assert exc_info.value.code == 1008
     finally:
         main.app.dependency_overrides.pop(get_repo, None)
         main.app.dependency_overrides.pop(get_settings, None)
