@@ -2,6 +2,10 @@
 // As Above, So Below. As Within, So Without.
 // The Future Dictates the Past and the Past is Always Present.
 // ============================================================
+// The `java` project extension shadows the java package inside this script,
+// so java.util.Properties must be imported rather than written out in full.
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.ksp)
@@ -13,7 +17,7 @@ plugins {
 // PFGOD_HUB_URL=https://<hub address>:8000 in spoke_kt/local.properties
 // (gitignored). Absent means "" and the app keeps the emulator default.
 // Release builds always get "".
-val pfgodLocalProps = java.util.Properties().apply {
+val pfgodLocalProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.isFile) file.inputStream().use { load(it) }
 }
