@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from app.config import settings
+from app.db.connect import open_db
 
 logger = logging.getLogger(__name__)
 
@@ -316,12 +317,10 @@ class BaseRepository:
             # The outer transaction owns commit/rollback/close.
             yield active
             return
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        # SQLite ignores ON DELETE CASCADE unless foreign keys are enabled per
-        # connection. Without this, reset_campaign() deleted the campaigns row
-        # and left every child row orphaned.
-        conn.execute("PRAGMA foreign_keys = ON")
+        # open_db sets WAL, busy_timeout and foreign_keys. SQLite ignores ON
+        # DELETE CASCADE unless foreign keys are enabled per connection;
+        # without it reset_campaign() left every child row orphaned.
+        conn = open_db(self.db_path)
         try:
             yield conn
             conn.commit()
@@ -346,11 +345,9 @@ class BaseRepository:
         if self._active_connection() is not None:
             yield
             return
-        conn = sqlite3.connect(self.db_path)
+        conn = open_db(self.db_path)
         token = None
         try:
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys = ON")
             # Begin may fail (e.g. SQLITE_BUSY). Keep it inside finally so
             # the connection still closes when no transaction was started.
             conn.execute("BEGIN IMMEDIATE")

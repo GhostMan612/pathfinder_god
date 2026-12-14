@@ -6,10 +6,12 @@
 """
 FastAPI application factory for Pathfinder God Hub.
 """
+import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api import (
     ask,
@@ -38,6 +40,7 @@ from app.api.security import (
     require_access,
 )
 from app.config import settings
+from app.db.connect import is_database_busy
 from app.db.repository import CampaignRepository
 from app.netguard import startup_guard
 from app.routers import homebrew
@@ -184,6 +187,18 @@ def create_app() -> FastAPI:
     # and POST /generate/loot appeared twice in /openapi.json, which breaks
     # strict Kotlin openapi codegen. The first registration is the one that
     # wins for routing, so loot must stay ahead of generate.router.
+
+    # WO-09: a writer that waited out busy_timeout answers 503 with a fixed
+    # message, so the app can retry; any other SQLite error stays a 500.
+    @app.exception_handler(sqlite3.OperationalError)
+    async def _sqlite_operational_error(request: Request, exc: sqlite3.OperationalError):
+        if is_database_busy(exc):
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "database busy"},
+                headers={"Retry-After": "1"},
+            )
+        raise exc
 
     return app
 

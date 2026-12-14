@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # sockets and new connections per socket address (never per header).
     ws_max_per_ip: int = 4
     ws_connects_per_min: int = 30
+    # WO-09: every hub SQLite connection waits this long for a lock
+    # (PRAGMA busy_timeout) before answering 'database busy'.
+    sqlite_busy_ms: int = 15000
 
     # --- LLM gateway / queue ---
     # One resident model on the laptop: the semaphore serializes generations.

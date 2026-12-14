@@ -822,12 +822,19 @@ class SoloLoop:
         pause: ProcessorPause | None = None,
         choice: dict[str, Any] | None = None,
     ) -> TurnResult:
-        if not self.repo.campaign_exists(campaign_id):
-            raise ValueError(f"no campaign {campaign_id}")
-        state = self.repo.ensure_solo_state(campaign_id)
-        # Reserve the number up front: the seed is derived from it, and the
-        # locked counter guarantees no two concurrent turns share a number.
-        turn_num = self.repo.reserve_turn_num(campaign_id)
+        # WO-09: blocking repo reads and the turn-number write run in a
+        # worker thread (each repo call opens its own connection there), so
+        # a writer waiting out busy_timeout never stalls the event loop.
+        def _open_turn():
+            if not self.repo.campaign_exists(campaign_id):
+                raise ValueError(f"no campaign {campaign_id}")
+            opened_state = self.repo.ensure_solo_state(campaign_id)
+            # Reserve the number up front: the seed is derived from it, and
+            # the locked counter guarantees no two concurrent turns share a
+            # number.
+            return opened_state, self.repo.reserve_turn_num(campaign_id)
+
+        state, turn_num = await asyncio.to_thread(_open_turn)
         turn_seed = self._turn_seed(campaign_id, turn_num, seed)
         rng = random.Random(turn_seed)
         await _emit_turn_event(
@@ -846,11 +853,18 @@ class SoloLoop:
             if paused_choice is not None:
                 choice = paused_choice
 
-        party = self.repo.get_party(campaign_id)
-        combatants = self.repo.get_combatants(campaign_id, active_only=True)
-        quests = self.repo.get_quests(campaign_id)
-        locations = self.repo.get_locations(campaign_id)
-        chronicle = self.repo.get_campaign_summary(campaign_id)
+        def _load_context():
+            return (
+                self.repo.get_party(campaign_id),
+                self.repo.get_combatants(campaign_id, active_only=True),
+                self.repo.get_quests(campaign_id),
+                self.repo.get_locations(campaign_id),
+                self.repo.get_campaign_summary(campaign_id),
+            )
+
+        party, combatants, quests, locations, chronicle = await asyncio.to_thread(
+            _load_context
+        )
 
         kind = classify_action(action)
         dice_rolls: list[dict] = []

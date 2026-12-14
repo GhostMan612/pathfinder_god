@@ -1254,7 +1254,8 @@ async def sync_campaign_party_member(
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
 ) -> PartySyncResponse:
-    return _handle_party_sync(campaign_id, member, repo)
+    # WO-09: the repo work blocks on SQLite locks; keep it off the loop.
+    return await asyncio.to_thread(_handle_party_sync, campaign_id, member, repo)
 
 
 @router.post("/party/sync", response_model=PartySyncResponse)
@@ -1264,7 +1265,8 @@ async def sync_party_member_legacy(
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
 ) -> PartySyncResponse:
-    return _handle_party_sync(campaign_id, member, repo)
+    # WO-09: the repo work blocks on SQLite locks; keep it off the loop.
+    return await asyncio.to_thread(_handle_party_sync, campaign_id, member, repo)
 
 
 # ──────────────────────────────────────────────────────────────
