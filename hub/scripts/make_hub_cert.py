@@ -12,8 +12,6 @@ Calculates and prints the OkHttp SPKI SHA-256 pin for release Spoke pinning.
 from __future__ import annotations
 
 import argparse
-import base64
-import hashlib
 import ipaddress
 import socket
 import sys
@@ -27,7 +25,6 @@ from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
     PrivateFormat,
-    PublicFormat,
 )
 from cryptography.x509.oid import NameOID
 
@@ -72,23 +69,27 @@ def _local_ipv4_addresses() -> list[bytes]:
     return packed
 
 
-DEFAULT_CERT_PATH = REPO_ROOT / "data" / "tls" / "hub-cert.pem"
-DEFAULT_KEY_PATH = REPO_ROOT / "data" / "tls" / "hub-key.pem"
+from app.tls_pin import (
+    compute_spki_pin,
+)
 
 
-def compute_spki_pin(public_key: rsa.RSAPublicKey) -> str:
-    """Calculate the RFC 7469 / OkHttp SubjectPublicKeyInfo SHA-256 pin."""
-    spki_der = public_key.public_bytes(
-        encoding=Encoding.DER,
-        format=PublicFormat.SubjectPublicKeyInfo,
-    )
-    digest = hashlib.sha256(spki_der).digest()
-    return f"sha256/{base64.b64encode(digest).decode('ascii')}"
+def _settings():
+    from app.config import Settings
+
+    return Settings()
+
+
+def default_tls_paths(settings=None) -> tuple[Path, Path]:
+    """Cert and key paths under PFGOD_DATA_DIR/tls (WO-03)."""
+    settings = settings if settings is not None else _settings()
+    tls_dir = Path(settings.data_dir) / "tls"
+    return tls_dir / "hub.crt", tls_dir / "hub.key"
 
 
 def generate_hub_cert(
-    cert_path: Path = DEFAULT_CERT_PATH,
-    key_path: Path = DEFAULT_KEY_PATH,
+    cert_path: Path | None = None,
+    key_path: Path | None = None,
     force: bool = False,
     extra_sans: list[str] | None = None,
 ) -> dict:
@@ -97,6 +98,10 @@ def generate_hub_cert(
     Returns a dict with certificate details and OkHttp pin string.
     Raises FileExistsError if output files exist and force is False.
     """
+    if cert_path is None or key_path is None:
+        default_cert, default_key = default_tls_paths()
+        cert_path = cert_path or default_cert
+        key_path = key_path or default_key
     cert_path = Path(cert_path).resolve()
     key_path = Path(key_path).resolve()
 
@@ -210,19 +215,35 @@ def generate_hub_cert(
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate Pathfinder God Hub TLS Certificate")
+EPILOG = """\
+Example for a phone on Wi-Fi (use the address in PFGOD_HOST):
+  python scripts/make_hub_cert.py --san <PFGOD_HOST address>
+e.g. --san 10.1.10.64
+
+The SAN must match PFGOD_HOST. If that address changes, regenerate the
+certificate with --force and enter the new pin in the app's Settings.
+Then set PFGOD_TLS_ENABLED=true, PFGOD_TLS_CERTFILE and PFGOD_TLS_KEYFILE.
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_cert, default_key = default_tls_paths(_settings())
+    parser = argparse.ArgumentParser(
+        description="Generate Pathfinder God Hub TLS Certificate",
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--cert-out",
         type=Path,
-        default=DEFAULT_CERT_PATH,
-        help=f"Path for output cert PEM (default: {DEFAULT_CERT_PATH})",
+        default=default_cert,
+        help="Path for output cert PEM (default: PFGOD_DATA_DIR/tls/hub.crt)",
     )
     parser.add_argument(
         "--key-out",
         type=Path,
-        default=DEFAULT_KEY_PATH,
-        help=f"Path for output private key PEM (default: {DEFAULT_KEY_PATH})",
+        default=default_key,
+        help="Path for output private key PEM (default: PFGOD_DATA_DIR/tls/hub.key)",
     )
     parser.add_argument(
         "--force",
@@ -236,7 +257,7 @@ def main() -> int:
         help="Additional Subject Alternative Name (DNS or IP, can be specified multiple times)",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     try:
         info = generate_hub_cert(

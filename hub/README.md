@@ -43,26 +43,31 @@ override it with `11434` in a local `.env`; if your daemon uses another port, se
 `PFGOD_OLLAMA_HOST` in the environment (environment variables win over `.env`) and
 verify with `curl.exe http://127.0.0.1:11450/api/tags`.
 
-### Running with Release HTTPS (TLS)
+### Running with HTTPS (TLS) for a phone
 
-Release Android builds enforce HTTPS with public key pinning. To serve TLS from the Hub:
+A phone on Wi-Fi sends its API key only over HTTPS, so a LAN hub needs TLS.
 
-1. Generate the self-signed 10-year certificate (RSA 2048):
+1. Generate the self-signed 10-year certificate (RSA 2048), naming the address
+   in `PFGOD_HOST` as a SAN:
    ```powershell
-   C:\venv-hub\venv\Scripts\python.exe hub/scripts/make_hub_cert.py
+   & "$env:PFGOD_VENV\Scripts\python.exe" hub/scripts/make_hub_cert.py --san <PFGOD_HOST address>
    ```
-   This generates `data/tls/hub-cert.pem` and `data/tls/hub-key.pem` (git-ignored) and prints the OkHttp SHA-256 SPKI pin string (e.g. `HUB_CERT_PIN = "sha256/..."`).
+   This writes `hub.crt` and `hub.key` under `PFGOD_DATA_DIR\tls` (default
+   `data\tls`, git-ignored) and prints `HUB_CERT_PIN = "sha256/..."`.
+   If the Wi-Fi address changes, rerun it with `--force` and pair the phone again.
 
 2. Configure TLS in `hub/.env`:
    ```ini
    PFGOD_TLS_ENABLED=true
-   PFGOD_TLS_CERTFILE=../data/tls/hub-cert.pem
-   PFGOD_TLS_KEYFILE=../data/tls/hub-key.pem
+   PFGOD_TLS_CERTFILE=../data/tls/hub.crt
+   PFGOD_TLS_KEYFILE=../data/tls/hub.key
    ```
 
-3. Ensure the printed pin matches `HUB_CERT_PIN` in `spoke_kt/app/src/main/java/com/pathfindergod/spoke/data/network/HubTlsClient.kt`.
-
-4. Start the hub normally (`python -m app.main`). Uvicorn will bind HTTPS on port 8000 and mDNS will advertise `tls=1`. Plain HTTP development remains available by omitting or disabling `PFGOD_TLS_ENABLED`.
+3. Start the hub (`python -m app.main`). It logs `HUB_CERT_PIN = sha256/...` at
+   startup; type that pin into the app's **Settings → Certificate Pin**. See
+   [Pair a phone](../docs/setup-spoke-android.md#pair-a-phone). The pin is never
+   served over the network. With a LAN `PFGOD_HOST` and TLS off, the hub logs a
+   warning that phones cannot send the key.
 
 ## CLI (no phone / no server needed)
 

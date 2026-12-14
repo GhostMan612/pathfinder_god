@@ -17,13 +17,16 @@ class AppPreferences(context: Context) {
     )
 
     fun baseUrl(): String {
-        val saved = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL
+        // WO-03: with nothing saved, use the build's default hub (debug:
+        // PFGOD_HUB_URL from local.properties). A URL saved in Settings wins.
+        val fallback = HubEndpoint.defaultBaseUrl
+        val saved = prefs.getString(KEY_BASE_URL, null) ?: fallback
         // Old versions could save "http://" when Connect was tapped on an
         // empty field. Recover instead of crashing every Hub client on launch.
         return try {
             HubEndpoint.normalize(saved).trimEnd('/')
         } catch (_: IllegalArgumentException) {
-            DEFAULT_BASE_URL
+            fallback
         }
     }
 

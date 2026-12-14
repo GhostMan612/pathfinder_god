@@ -72,6 +72,7 @@ fun SettingsScreen(onOpenCredits: () -> Unit) {
     val vault = remember { SpokeCredentialVault.get(context) }
     var url by rememberSaveable { mutableStateOf(prefs.baseUrl()) }
     var editingApiKey by remember { mutableStateOf("") }
+    var editingPin by remember { mutableStateOf("") }
     var showKeyInput by remember { mutableStateOf(false) }
     var vaultVersion by remember { mutableIntStateOf(0) }
     var hubUrlError by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -149,7 +150,7 @@ fun SettingsScreen(onOpenCredits: () -> Unit) {
                     url = it
                     hubUrlError = null
                 },
-                placeholder = AppPreferences.DEFAULT_BASE_URL,
+                placeholder = HubEndpoint.defaultBaseUrl,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
             )
             Text(
@@ -235,6 +236,31 @@ fun SettingsScreen(onOpenCredits: () -> Unit) {
                 )
             }
 
+            Text(
+                text = stringResource(R.string.settings_hub_cert_pin),
+                style = MaterialTheme.typography.titleMedium,
+                color = GoldAccent,
+                modifier = Modifier.padding(top = Spacing.md),
+            )
+            GodTextField(
+                value = editingPin,
+                onValueChange = {
+                    editingPin = it
+                    hubUrlError = null
+                },
+                placeholder = stringResource(R.string.settings_hub_cert_pin_placeholder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = Spacing.xs)
+                    .testTag(GodTags.SETTINGS_CERT_PIN),
+            )
+            Text(
+                text = stringResource(R.string.settings_hub_cert_pin_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                modifier = Modifier.padding(top = Spacing.xs),
+            )
+
             hubUrlError?.let { res ->
                 Text(
                     text = stringResource(res),
@@ -273,20 +299,28 @@ fun SettingsScreen(onOpenCredits: () -> Unit) {
                         hubUrlError = R.string.settings_hub_url_requires_https
                         return@GodPrimaryButton
                     }
-                    try {
-                        if (editingApiKey.isNotBlank()) {
-                            vault.setCredentials(endpoint, editingApiKey.trim())
-                        } else if (currentKey == null) {
-                            vault.setCredentials(endpoint, null)
-                        }
+                    val outcome = try {
+                        HubPairing.save(vault, endpoint, editingApiKey, editingPin)
                     } catch (_: Exception) {
                         hubUrlError = R.string.settings_vault_storage_error
                         return@GodPrimaryButton
+                    }
+                    when (outcome) {
+                        HubPairing.Outcome.InvalidPin -> {
+                            hubUrlError = R.string.settings_hub_cert_pin_invalid
+                            return@GodPrimaryButton
+                        }
+                        HubPairing.Outcome.PinRequired -> {
+                            hubUrlError = R.string.settings_hub_cert_pin_required
+                            return@GodPrimaryButton
+                        }
+                        HubPairing.Outcome.Saved -> Unit
                     }
                     audio.buttonPress()
                     prefs.updateBaseUrl(endpoint)
                     HubApiFactory.refreshClient()
                     editingApiKey = ""
+                    editingPin = ""
                     showKeyInput = false
                     vaultVersion++
                     url = prefs.baseUrl()

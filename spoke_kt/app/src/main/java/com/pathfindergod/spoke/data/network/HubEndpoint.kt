@@ -10,14 +10,42 @@ import java.net.URISyntaxException
 
 /** A single, explicit hub root for Retrofit, saved settings, and WebSocket. */
 object HubEndpoint {
+    /** Emulator bridge to the laptop: the fallback when nothing else is set. */
     const val DEFAULT_BASE_URL = "http://10.0.2.2:8000"
+
+    /**
+     * WO-03: the hub used when Settings holds no URL. Debug builds set it at
+     * start from BuildConfig.HUB_URL (PFGOD_HUB_URL in local.properties);
+     * release and blank values keep [DEFAULT_BASE_URL]. A saved URL wins.
+     */
+    @Volatile
+    var defaultBaseUrl: String = DEFAULT_BASE_URL
+        private set
+
+    /** Set [defaultBaseUrl]; blank or invalid values fall back to the emulator. */
+    fun configureDefault(raw: String?) {
+        val value = raw?.trim().orEmpty()
+        defaultBaseUrl = if (value.isEmpty()) {
+            DEFAULT_BASE_URL
+        } else {
+            try {
+                normalizeNonBlank(value).trimEnd('/')
+            } catch (_: IllegalArgumentException) {
+                DEFAULT_BASE_URL
+            }
+        }
+    }
 
     fun normalize(raw: String): String {
         // Preserve trailing scheme slashes until URI validation: trimming
         // "http://" first turns it into "http:" and can disguise a bad URL
         // as the valid host "http".
         val input = raw.trim()
-        if (input.isEmpty()) return "$DEFAULT_BASE_URL/"
+        if (input.isEmpty()) return "${defaultBaseUrl.trimEnd('/')}/"
+        return normalizeNonBlank(input)
+    }
+
+    private fun normalizeNonBlank(input: String): String {
         val candidate = if (input.contains("://")) input else "http://$input"
         val uri = try {
             URI(candidate)

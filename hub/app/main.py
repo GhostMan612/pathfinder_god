@@ -53,6 +53,10 @@ async def lifespan(app: FastAPI):
     # WO-02: refuse an unsafe bind instead of warning about it. This also
     # covers a hub started as `uvicorn app.main:app` rather than via run().
     startup_guard(settings)
+    # WO-03: print the pin phones pair with, or say why they cannot pair.
+    from app.tls_pin import log_transport
+
+    log_transport(settings)
     from app.discovery import start_advertisement, stop_advertisement
     advertised = start_advertisement(
         settings.port,
