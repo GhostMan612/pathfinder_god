@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import time
 from contextlib import suppress
@@ -81,6 +82,12 @@ KEYLESS_FACE_ERROR = (
     "This hub has no API key set, so it only opens on the computer it runs on."
 )
 FACE_SESSION_TTL_S = 12 * 60 * 60
+# WO-10: the turn stream is a GET (the face reads SSE with fetch), and a
+# top-level navigation carries the face cookie with no Origin header. The
+# stream therefore needs a token that only a page the hub rendered can read.
+CSRF_COOKIE = "pf_face_csrf"
+CSRF_COOKIE_PATH = "/play"
+_CSRF_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _FACE_SESSIONS: dict[str, float] = {}
 _TURN_DONE = object()
 
@@ -116,6 +123,40 @@ def face_authorized(request: Request) -> bool:
     token = request.cookies.get(FACE_COOKIE) or ""
     expires_at = _FACE_SESSIONS.get(token)
     return expires_at is not None and expires_at > time.monotonic()
+
+
+def _csrf_token_for(request: Request) -> str:
+    """The page's CSRF token: the browser's existing one, or a new one.
+
+    Reusing a well-formed existing token keeps a second open tab working;
+    the value is still unreadable to any other site (HttpOnly, Strict).
+    """
+    existing = request.cookies.get(CSRF_COOKIE) or ""
+    if _CSRF_TOKEN_RE.match(existing):
+        return existing
+    return secrets.token_urlsafe(32)
+
+
+def _set_csrf_cookie(request: Request, response: Response, token: str) -> None:
+    response.set_cookie(
+        CSRF_COOKIE,
+        token,
+        max_age=FACE_SESSION_TTL_S,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",
+        path=CSRF_COOKIE_PATH,
+    )
+
+
+def _csrf_ok(request: Request, presented: str) -> bool:
+    """Token in the query must equal the cookie, and the fetch not be cross-site."""
+    if (request.headers.get("sec-fetch-site") or "").lower() == "cross-site":
+        return False
+    cookie = request.cookies.get(CSRF_COOKIE) or ""
+    if not cookie or not presented:
+        return False
+    return secrets.compare_digest(cookie.encode(), presented.encode())
 
 
 def _login_redirect(request: Request) -> RedirectResponse | None:
@@ -283,20 +324,29 @@ async def face_home(
     if redirect is not None:
         return redirect
 
+    # WO-10: a GET never creates a campaign. With none yet, render the
+    # empty state; the rail's POST /play/campaigns form makes the first one.
     campaigns = repo.list_campaigns()
     if not campaigns:
-        repo.get_or_create_campaign(1, "Pathfinder God")
-        campaigns = repo.list_campaigns()
+        return templates.TemplateResponse(
+            request=request,
+            name="face/empty.html",
+            context={"campaigns": [], "campaign": None},
+        )
     selected = campaign_id or campaigns[0]["id"]
     if not repo.campaign_exists(selected):
         raise HTTPException(status_code=404, detail="Campaign not found")
 
     context = _campaign_context(repo, selected)
-    return templates.TemplateResponse(
+    csrf_token = _csrf_token_for(request)
+    context["csrf_token"] = csrf_token
+    response = templates.TemplateResponse(
         request=request,
         name="face/index.html",
         context=context,
     )
+    _set_csrf_cookie(request, response, csrf_token)
+    return response
 
 
 @router.get(
@@ -402,10 +452,15 @@ async def face_turn_stream(
     action: str = Query(..., min_length=1, max_length=4000),
     actor: str = Query("player", min_length=1, max_length=80),
     seed: int | None = Query(None),
+    csrf: str = Query("", max_length=128),
     repo: CampaignRepository = Depends(get_repo),
 ) -> Response:
     if not face_authorized(request):
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    # Keyless loopback mode needs no login cookie, so the token check applies
+    # there too: it is the only thing a foreign page cannot supply.
+    if not _csrf_ok(request, csrf):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
     if not repo.campaign_exists(campaign_id):
         raise HTTPException(status_code=404, detail="Campaign not found")
 

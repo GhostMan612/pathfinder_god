@@ -119,6 +119,13 @@ def _hermetic_settings(rules_db_dir: Path, monkeypatch, request):
     from app.api.monitoring import reset_probe_cache
 
     reset_probe_cache()
+    # The LLM gateway is a process singleton whose dispatcher task belongs to
+    # the event loop that first used it. Each TestClient runs its own loop,
+    # so a gateway left over from an earlier test never dispatches and the
+    # next turn waits out its whole LLM budget. Start every test fresh.
+    from app.llm.gateway import get_gateway
+
+    get_gateway.cache_clear()
     _api_rate_limiter._requests.clear()
     _auth_rate_limiter._requests.clear()
     node = getattr(main.app, "middleware_stack", None)
