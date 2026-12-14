@@ -21,6 +21,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from app.agents.session_provenance import validate_session_provenance
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.ollama_client import OllamaClient
@@ -255,6 +256,11 @@ class ContinuityKeeper:
     ) -> SessionSummary:
         """Run after each session ends. Extract, persist, summarize.
 
+        Provenance gate first (audit H4): a fabricated session number or
+        session log must never reach the extraction upserts, save_session,
+        or the chronicle refresh. The validator raises and nothing below
+        runs, so a rejection persists nothing.
+
         The four LLM steps share one total budget (llm_continuity_budget_s),
         the same wait_for(deadline) shape as the solo-turn budget. A timeout
         propagates like any other LLM failure: the caller logs it and no
@@ -263,6 +269,7 @@ class ContinuityKeeper:
         (entities upserted before a later step times out), exactly as when
         the LLM raises mid-session today.
         """
+        validate_session_provenance(self.repo, campaign_id, session_num, session_log)
         logger.info(f"Processing continuity for campaign {campaign_id}, session {session_num}")
         deadline = asyncio.get_running_loop().time() + self._settings.llm_continuity_budget_s
 

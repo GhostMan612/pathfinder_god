@@ -114,6 +114,7 @@ class TestProcessSession:
     @pytest.mark.asyncio
     async def test_process_session_persists_entities_and_summary(self, tmp_path):
         repo = CampaignRepository(str(tmp_path / "campaign.db"))
+        repo.get_or_create_campaign(1)
         llm = _KeeperLlm(
             [
                 json.dumps(
@@ -144,6 +145,9 @@ class TestProcessSession:
     @pytest.mark.asyncio
     async def test_hanging_llm_times_out_without_persisting_session(self, tmp_path):
         repo = CampaignRepository(str(tmp_path / "campaign.db"))
+        # The provenance gate (H4) rejects an unknown campaign before any
+        # LLM step, so the campaign must exist for the timeout to be reached.
+        repo.get_or_create_campaign(1)
         keeper = ContinuityKeeper(repo, _StubOrchestrator(_HangingLlm()))
         keeper._settings = keeper._settings.model_copy(
             update={"llm_continuity_budget_s": 0.5}
