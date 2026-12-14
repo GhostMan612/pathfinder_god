@@ -116,6 +116,9 @@ def _hermetic_settings(rules_db_dir: Path, monkeypatch, request):
     )
 
     _ws_limiter.clear()
+    from app.api.monitoring import reset_probe_cache
+
+    reset_probe_cache()
     _api_rate_limiter._requests.clear()
     _auth_rate_limiter._requests.clear()
     node = getattr(main.app, "middleware_stack", None)

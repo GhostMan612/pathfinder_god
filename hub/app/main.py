@@ -58,6 +58,10 @@ async def lifespan(app: FastAPI):
     from app.tls_pin import log_transport
 
     log_transport(settings)
+    # WO-08: baseline CPU counters so /health/detailed never has to sleep.
+    from app.api.monitoring import prime_cpu_counters
+
+    prime_cpu_counters()
     from app.discovery import start_advertisement, stop_advertisement
     advertised = start_advertisement(
         settings.port,

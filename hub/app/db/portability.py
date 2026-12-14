@@ -223,9 +223,16 @@ def export_campaign_db(repo: Any, campaign_id: int) -> bytes:
 
 
 def _load_export(path: str) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
-    conn = sqlite3.connect(path)
+    # The file came from a client (WO-08): open it read-only, and with
+    # trusted_schema off so views and triggers in it cannot call SQL functions
+    # with side effects while we read.
+    conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
+        try:
+            conn.execute("PRAGMA trusted_schema=OFF")
+        except sqlite3.DatabaseError as exc:
+            raise PortabilityError(f"not a valid SQLite file: {exc}") from exc
         try:
             integrity = conn.execute("PRAGMA integrity_check").fetchone()
         except sqlite3.DatabaseError as exc:

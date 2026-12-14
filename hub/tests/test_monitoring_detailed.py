@@ -36,6 +36,6 @@ async def test_detailed_health_awaits_ollama_once(
     monkeypatch.setattr(monitoring, "check_disk_space", fake_check_disk)
 
     result = await monitoring.detailed_health(settings=settings, repo=None)
-    assert result.ollama["connected"] is ollama_healthy
+    assert result.ollama["reachable"] is ollama_healthy
     assert result.status == ("ok" if ollama_healthy else "degraded")
     assert calls == 1

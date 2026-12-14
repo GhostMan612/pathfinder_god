@@ -154,6 +154,14 @@ class Settings(BaseSettings):
     # Referenced by monitoring.py /version and /health/detailed. It was missing
     # from this model, so both endpoints raised AttributeError and returned 500.
     environment: str = "local"
+    # Set by the Docker build arg / CI (WO-08, audit L7). Unset -> /version
+    # reports null instead of inventing "now" on every call.
+    build_date: str | None = None
+
+    # --- Storage bounds and ops (WO-08) ---
+    misslog_max_bytes: int = 5_000_000  # misses.jsonl rotates to .1 past this
+    import_max_bytes: int = 200 * 1024 * 1024  # campaign/character file uploads
+    ready_cache_s: float = 5.0  # /ready reuses one Ollama probe this long
 
     # --- Auth ---
     # DEPRECATED and unused. It signed JWTs, but the hub never issued any

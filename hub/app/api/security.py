@@ -216,7 +216,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.limiter = RateLimiter(requests=requests_per_minute, window_seconds=60)
     
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if request.url.path in ("/health", "/ready", "/metrics"):
+        # /ready is no longer exempt (WO-08): it caches its Ollama probe and
+        # needs the key, so a scraper gets the same budget as any client.
+        if request.url.path in ("/health", "/metrics"):
             return await call_next(request)
         
         client_ip = request.client.host if request.client else "unknown"

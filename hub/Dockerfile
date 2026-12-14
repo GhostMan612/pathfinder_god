@@ -24,6 +24,12 @@ FROM python:3.14-slim AS runtime
 
 WORKDIR /app
 
+# /version reports this (WO-08). Pass it at build time, e.g.
+#   docker compose build --build-arg PFGOD_BUILD_DATE=2026-12-14
+# Left empty, /version reports null rather than the request time.
+ARG PFGOD_BUILD_DATE=
+ENV PFGOD_BUILD_DATE=${PFGOD_BUILD_DATE}
+
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libsqlite3-0 \

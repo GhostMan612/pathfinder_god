@@ -19,6 +19,8 @@ services:
     build:
       context: ./hub
       dockerfile: Dockerfile
+      args:
+        PFGOD_BUILD_DATE: ${PFGOD_BUILD_DATE:-}
     container_name: pathfinder-hub
     restart: unless-stopped
     user: "${PFGOD_UID:-1000}:${PFGOD_GID:-1000}"
