@@ -105,6 +105,20 @@ jobs:
         # loopback_client / lan_client) run here with the rest: no flag needed.
         run: python -m pytest tests/ -v --tb=short
 
+  hub-test-gate:
+    # The ruleset on main requires a check named exactly "Hub - Tests". The
+    # matrix above reports one check per Python version, so this job reports
+    # the combined result under the required name.
+    name: Hub - Tests
+    needs: hub-test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every hub test leg to pass
+        run: |
+          echo "hub-test result: ${{ needs.hub-test.result }}"
+          test "${{ needs.hub-test.result }}" = "success"
+
   hub-audit:
     name: Hub - Dependency audit
     runs-on: ubuntu-latest

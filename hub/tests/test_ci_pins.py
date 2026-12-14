@@ -76,3 +76,32 @@ def test_smoke_checks_health_and_keyed_campaign_list():
     assert "/health" in run
     assert "/campaign/list" in run
     assert "X-API-Key" in run or "Authorization" in run
+
+
+# The repository's ruleset for main requires checks by these exact names. A
+# matrix job reports "Hub - Tests (Python 3.13)" and so on, never the bare
+# name, so a gate job has to report "Hub - Tests" or no pull request can merge.
+REQUIRED_CHECK_NAMES = (
+    "Hub - Tests",
+    "Hub - Lint",
+    "Spoke - Unit Tests",
+    "Spoke - Build Android (debug)",
+)
+
+
+@pytest.mark.parametrize("check", REQUIRED_CHECK_NAMES)
+def test_required_check_names_are_reported(check):
+    names = [job.get("name") for job in _ci()["jobs"].values()]
+    assert check in names, f"no job reports the required check {check!r}"
+
+
+def test_hub_tests_gate_follows_the_matrix():
+    jobs = _ci()["jobs"]
+    gate = next(job for job in jobs.values() if job.get("name") == "Hub - Tests")
+    needs = gate.get("needs", [])
+    needs = [needs] if isinstance(needs, str) else needs
+    assert "hub-test" in needs
+    # It must run, and fail, when a matrix leg fails, instead of being skipped.
+    assert "always()" in str(gate.get("if", ""))
+    run = " ".join(str(step.get("run", "")) for step in gate["steps"])
+    assert "needs.hub-test.result" in run
