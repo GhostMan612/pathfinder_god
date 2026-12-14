@@ -6,7 +6,7 @@ Start here before digging into logs. Most problems are one of the five below.
 ## 1. "Couldn't reach the God" / no hubs found
 
 1. Is the hub running? Easiest: **Command Center → Services → Start Ollama →
-   Start Hub**. Terminal alternative: `C:\venv-hub\venv\Scripts\python.exe -m app.main`
+   Start Hub**. Terminal alternative: `"%PFGOD_VENV%\Scripts\python.exe" -m app.main` (from the `hub` folder)
    in `C:\pathfinder_god\hub`.
 2. Same network? The phone must be on the **same Wi-Fi as the laptop**, or join the
    **laptop's own hotspot** (most reliable at the table).

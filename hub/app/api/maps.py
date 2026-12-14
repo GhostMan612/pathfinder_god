@@ -5,11 +5,14 @@
 
 """Map Generator API — LLM + dual-layer Pillow rendering."""
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.agents.fog_of_war import FogMask, FogPolygon
+from app.agents.fog_of_war import cut as fog_cut
 from app.agents.map_maker import MapMakerAgent, MapScene
 from app.api.deps import get_repo
 from app.config import get_settings
@@ -52,6 +55,8 @@ class GridResponse(BaseModel):
     w: int
     h: int
     tile_m: float
+    scale: str = "5ft"
+    measurement: str = "alternating"
 
 
 class ZoneResponse(BaseModel):
@@ -66,6 +71,7 @@ class PropResponse(BaseModel):
     y: int
     rot: int = Field(ge=0, le=270)
     scale: float = 1.0
+    layer: str = "PROP"
 
 
 class LightResponse(BaseModel):
@@ -75,9 +81,48 @@ class LightResponse(BaseModel):
     radius_m: float
 
 
+class FogPolygonResponse(BaseModel):
+    points: list[list[float]]
+    holes: list[list[list[float]]] = Field(default_factory=list)
+
+
 class FogResponse(BaseModel):
     color: str
     density: float
+    stroke_width: float = 1.0
+    filled: bool = True
+    polygons: list[FogPolygonResponse] = Field(default_factory=list)
+
+
+class FogRevealRequest(BaseModel):
+    fog: FogResponse
+    cut_polygon: FogPolygonResponse
+
+
+def _fog_polygon_from_response(data: FogPolygonResponse) -> FogPolygon:
+    return FogPolygon(
+        points=[(float(x), float(y)) for x, y in data.points],
+        holes=[
+            [(float(x), float(y)) for x, y in hole] for hole in data.holes
+        ],
+    )
+
+
+def _fog_polygon_to_response(polygon: FogPolygon) -> FogPolygonResponse:
+    return FogPolygonResponse(
+        points=[[x, y] for x, y in polygon.points],
+        holes=[[[x, y] for x, y in hole] for hole in polygon.holes],
+    )
+
+
+def _fog_response_from_mask(mask: FogMask, density: float) -> FogResponse:
+    return FogResponse(
+        color=mask.color,
+        density=density,
+        stroke_width=mask.stroke_width,
+        filled=mask.filled,
+        polygons=[_fog_polygon_to_response(p) for p in mask.polygons],
+    )
 
 
 class PointResponse(BaseModel):
@@ -107,6 +152,16 @@ class TokenResponse(BaseModel):
     encounter_id: int | None = None
     combatant_id: int | None = None
     item_id: int | None = None
+    layer: str = "CHARACTER"
+    rotation: float = 0.0
+
+
+class RulerResponse(BaseModel):
+    start: PointResponse
+    end: PointResponse
+    measurement: str = ""
+    style: str = "FILLED"
+    layer: str = "RULER"
 
 
 class SceneResponse(BaseModel):
@@ -122,6 +177,7 @@ class SceneResponse(BaseModel):
     spawn: PointResponse | None = None
     exit: PointResponse | None = None
     tokens: list[TokenResponse] = Field(default_factory=list)
+    rulers: list[RulerResponse] = Field(default_factory=list)
     connected: bool = True
 
 
@@ -171,14 +227,21 @@ async def generate_map(
             loot = c_loot
 
     try:
-        result = await agent.build(
-            request.prompt,
-            grid_enabled=request.grid_enabled,
-            heroes=heroes,
-            monsters=monsters,
-            npcs=npcs,
-            loot=loot,
+        # WO-07: one turn budget for the whole build, retries included.
+        result = await asyncio.wait_for(
+            agent.build(
+                request.prompt,
+                grid_enabled=request.grid_enabled,
+                heroes=heroes,
+                monsters=monsters,
+                npcs=npcs,
+                loot=loot,
+            ),
+            timeout=settings.llm_turn_budget_s,
         )
+    except (TimeoutError, asyncio.TimeoutError):
+        logger.warning("map build exceeded its %.1fs budget", settings.llm_turn_budget_s)
+        raise HTTPException(status_code=504, detail="Generation timed out") from None
     except Exception:
         # Never echo the exception text to the client: it carries filesystem
         # paths, library versions and model output fragments.
@@ -285,3 +348,30 @@ async def generate_map(
         attempts=result.attempts,
         encounter_id=active_encounter.id if active_encounter is not None else None,
     )
+
+
+@router.post("/fog/reveal", response_model=FogResponse)
+async def reveal_fog(request: FogRevealRequest) -> FogResponse:
+    """Cut a reveal shape out of a fog mask (boolean difference).
+
+    Stateless: fog lives on the scene, so the caller sends the current fog
+    and gets the updated fog back — no second fog store. Same auth as the
+    rest of this router (none: ``/map/generate`` takes no API key either;
+    the hub is local-only). Invalid geometry is a 400; malformed JSON
+    shapes are a 422 from pydantic.
+    """
+    try:
+        mask = FogMask(
+            polygons=[
+                _fog_polygon_from_response(p) for p in request.fog.polygons
+            ],
+            color=request.fog.color,
+            stroke_width=request.fog.stroke_width,
+            filled=request.fog.filled,
+        )
+        shape = _fog_polygon_from_response(request.cut_polygon)
+        revealed = fog_cut(mask, shape)
+    except ValueError as exc:
+        # Our own validation messages only — no paths or internals.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _fog_response_from_mask(revealed, request.fog.density)

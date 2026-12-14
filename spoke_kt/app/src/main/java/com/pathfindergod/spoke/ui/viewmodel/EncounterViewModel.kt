@@ -15,6 +15,7 @@ import com.pathfindergod.spoke.data.network.HubApi
 import com.pathfindergod.spoke.data.repository.EncounterRepository
 import com.pathfindergod.spoke.ui.strings.UiText
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,8 @@ class EncounterViewModel(
                     activeLabel = "${response.threat} · ${response.theme}",
                     activeTargetXp = response.targetXp,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _state.value = _state.value.copy(
                     phase = EncounterPhase.Error(

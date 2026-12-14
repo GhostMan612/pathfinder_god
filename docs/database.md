@@ -60,19 +60,29 @@ Deduped by lowercase name; 2E searched before 1E on `edition=both`.
 C:\venv-hub\venv\Scripts\python.exe hub/scripts/rebuild_rags.py
 ```
 
-- `hub/scripts/db_normalize.py` — shared cleanup (categories, source repair,
-  HTML strip, longest-wins dedupe preferring known sources).
-- `hub/scripts/build_rag.py` — 1e side into `data/pathfinder_rag.db.new`.
-- `hub/scripts/build_2e_rag.py` — appends the 2e side.
-- `rebuild_rags.py` — validates (`integrity_check`, counts), backs the live DB
-  up to `.bak`, swaps, `VACUUM` + `ANALYZE`.
+- `hub/scripts/build_rag_v2.py` — the current builder: reads the upstream
+  Foundry data in `hub/scripts/external/` and writes the v2 DB
+  (`entities` + `rules_fts`, `schema_version` 2), with its own validation
+  gates (`--validate`) and build report (`--report`).
+- `rebuild_rags.py` — runs the v2 builder into
+  `data/pathfinder_rag_v2.db.new`, re-checks (`integrity_check`, entity
+  count, `schema_version` 2), backs the live DB up to `.bak`, and swaps.
+  `--spoke` also builds the spoke profile and re-gzips the device asset.
+- `hub/scripts/build_rag.py` / `build_2e_rag.py` — SUPERSEDED Oct 2026 v1
+  builders (legacy `data/pathfinder_rag.db`, table `rules`); kept on disk
+  for fallback only, no longer run by `rebuild_rags.py`.
+- `hub/scripts/db_normalize.py` — shared cleanup used by the v1 builders
+  (categories, source repair, HTML strip, longest-wins dedupe preferring
+  known sources).
 - `hub/scripts/importers/` — `psrd_importer.py` (1e PRD), `pf2ools_importer.py`
   (2e JSON, inserts + upgrades Unknown rows), `pathfinder_2_sqlite_importer.py`.
 - `hub/scripts/scrapers/` — rate-limited AoN 2e / AoN 1e / d20pfsrd fetchers
   (run targeted, never full-site).
 - `hub/scripts/sources.yaml` — source registry (priority, license, URLs).
 
-Builders accept `--pf2ools PATH` / `--yaml PATH` to fold open data in.
+The v2 builder takes `--out PATH --profile hub|spoke [--validate]
+[--report PATH]`; the hub serves `data/pathfinder_rag_v2.db` (preferred
+over the legacy v1 DB when both exist).
 
 ## Self-improvement loop (misses → fleet → permanent)
 
@@ -93,13 +103,15 @@ are saved permanently, including offline next time.
 ## Phone bundling
 
 ```powershell
-# Copy the device extract in RAW. Do NOT gzip it:
-# AGP decompresses .gz assets at build time and renames the entry,
-# which breaks DatabaseAssetManager's runtime open path.
-copy data\pathfinder_rag.db spoke_kt\app\src\main\assets\rules\pathfinder_rag.db   # Git LFS
+C:\venv-hub\venv\Scripts\python.exe hub/scripts/rebuild_rags.py --spoke
 ```
+
+`--spoke` builds the spoke-profile v2 DB and gzips it to
+`spoke_kt\app\src\main\assets\rules\pathfinder_rag_rules.bin` (Git LFS).
+Gzip is REQUIRED here — `DatabaseAssetManager` gunzips the asset on first
+launch (the old raw-`.db` copy went away with the v1 pipeline).
 
 Then bump `DatabaseAssetManager.BUNDLE_VERSION` in
 `spoke_kt/app/src/main/java/com/pathfindergod/spoke/data/local/DatabaseAssetManager.kt`
-or devices keep the stale extracted copy. Extraction is a raw asset copy on
+or devices keep the stale extracted copy. Extraction is a gunzip on
 `Dispatchers.IO` → temp file → `renameTo`, with a `pathfinder_rag.db.v<N>` marker file.

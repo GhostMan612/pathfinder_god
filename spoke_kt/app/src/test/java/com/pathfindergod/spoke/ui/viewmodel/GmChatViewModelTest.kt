@@ -39,6 +39,7 @@ import com.pathfindergod.spoke.data.network.SummarizeResponse
 import com.pathfindergod.spoke.data.network.TurnRequest
 import com.pathfindergod.spoke.data.network.TurnResponse
 import com.pathfindergod.spoke.ui.strings.UiText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -586,6 +587,85 @@ class GmChatViewModelTest {
         assertNull(api.lastTurnRequest)
         assertFalse(vm.state.value.isBusy)
         assertTrue(vm.state.value.error != null)
+    }
+
+    @Test
+    fun `cancelled websocket stream does not fall through to REST takeSoloTurn`() {
+        val api = FakeHubApi()
+        val stream = object : GmProcessorStreamSource {
+            override fun streamTurn(
+                url: String,
+                campaignId: Int,
+                action: String,
+                actor: String,
+                seed: Int?,
+            ): Flow<StreamEvent> = flow { throw CancellationException("turn cancelled") }
+
+            override fun streamTurn(
+                url: String,
+                campaignId: Int,
+                action: String,
+                actor: String,
+                seed: Int?,
+                supportsProcessors: Boolean,
+            ): Flow<StreamEvent> = flow {
+                emit(StreamEvent(type = "start", turnNum = 1))
+                throw CancellationException("turn cancelled")
+            }
+        }
+        val vm = GmChatViewModel(
+            api = api,
+            streamClient = stream,
+            resumeSink = FakeResumeSink(),
+            streamUrlProvider = { "ws://127.0.0.1:8000/stream" },
+            dispatcher = Dispatchers.Unconfined,
+        )
+
+        vm.takeTurn("I attempt a stealth check", seed = 42)
+
+        // The turn was already submitted over the socket; a REST retry here
+        // would submit a second turn. Cancellation must escape takeTurn
+        // instead of landing in the REST fallback.
+        assertNull(api.lastTurnRequest)
+        assertTrue(vm.state.value.entries.single().narration.isBlank())
+    }
+
+    @Test
+    fun `cancelProcessor closes the sink and clears the pending processor`() {
+        val api = FakeHubApi()
+        val gate = CompletableDeferred<Unit>()
+        val stream = FakeProcessorStream(
+            listOf(
+                StreamEvent(type = "start", turnNum = 1),
+                processorEvent(),
+                StreamEvent(type = "end", result = processorResult()),
+            ),
+            gate,
+        )
+        val sink = FakeResumeSink()
+        val vm = GmChatViewModel(
+            api = api,
+            streamClient = stream,
+            resumeSink = sink,
+            streamUrlProvider = { "ws://127.0.0.1:8000/stream" },
+            dispatcher = Dispatchers.Unconfined,
+        )
+
+        vm.takeTurn("I attempt a stealth check", seed = 42)
+
+        assertTrue(vm.state.value.pendingProcessor != null)
+        assertTrue(vm.state.value.isBusy)
+
+        vm.cancelProcessor()
+
+        assertNull(vm.state.value.pendingProcessor)
+        assertEquals(1, sink.closeCalls)
+        assertEquals(0, sink.sent.size)
+
+        gate.complete(Unit)
+        assertFalse(vm.state.value.isBusy)
+        assertNull(vm.state.value.pendingProcessor)
+        assertNull(api.lastTurnRequest)
     }
 
     @Test

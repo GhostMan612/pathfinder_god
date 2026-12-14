@@ -1,0 +1,29 @@
+# ============================================================
+# As Above, So Below. As Within, So Without.
+# The Future Dictates the Past and the Past is Always Present.
+# ============================================================
+
+# CI-only override for the docker-smoke job (WO-12). Layered on top of
+# docker-compose.yml, it swaps the real Ollama for a tiny stub on
+# PFGOD_OLLAMA_PORT so the hub image can be booted and probed without a model.
+# Paths resolve from the repo root (the first compose file's directory).
+services:
+  ollama:
+    image: python:3.14-slim
+    entrypoint: ["python", "/stub/ollama_stub.py"]
+    environment:
+      - PFGOD_OLLAMA_PORT=${PFGOD_OLLAMA_PORT:-11450}
+    volumes:
+      - ./.github/smoke/ollama_stub.py:/stub/ollama_stub.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PFGOD_OLLAMA_PORT', '11450') + '/api/tags', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 64M

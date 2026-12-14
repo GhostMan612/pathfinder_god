@@ -126,17 +126,3 @@ async def search_rules(
     event loop for the whole FTS5 query (~hundreds of ms on the 58 MB DB).
     """
     return await anyio.to_thread.run_sync(_search_rules_sync, query, edition, limit)
-
-
-async def format_raw_excerpts(hits: list[dict], query: str) -> str:
-    """Format raw hits into a readable response."""
-    if not hits:
-        return f"No rules found for '{query}'. Try a different search term."
-
-    lines = [f"Rule excerpts for '{query}':\n"]
-    for i, hit in enumerate(hits, 1):
-        lines.append(
-            f"{i}. **{hit['name']}** ({hit.get('system', '?')}) — {hit.get('source_book', 'Unknown')}\n"
-            f"   {hit['content'][:300]}..."
-        )
-    return "\n".join(lines)

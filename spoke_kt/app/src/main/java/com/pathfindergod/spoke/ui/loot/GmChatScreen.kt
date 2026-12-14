@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,7 +88,6 @@ internal fun rememberGmChatViewModel(): GmChatViewModel {
             streamClient = socket,
             resumeSink = socket,
             streamUrlProvider = { prefs.streamUrl() },
-            onCampaignSelected = { prefs.setSelectedCampaignId(it) },
         )
     }
     return viewModel(factory = remember { GmChatVmFactory(delegate) })
@@ -294,7 +294,11 @@ fun GmChatScreen(
 
         state.pendingProcessor?.let { pending ->
             AlertDialog(
-                onDismissRequest = {},
+                // Back / outside-tap is the same exit as Cancel: decline the
+                // GM's question and end the turn. Leaving this a no-op while
+                // the confirm button can be disabled (empty options) is what
+                // trapped the user in the modal.
+                onDismissRequest = { viewModel.cancelProcessor() },
                 title = {
                     Text(
                         text = stringResource(R.string.gm_processor_title),
@@ -339,6 +343,17 @@ fun GmChatScreen(
                         onClickLabel = stringResource(R.string.a11y_gm_processor_submit),
                         testTag = GodTags.GM_PROCESSOR_SUBMIT,
                     )
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { viewModel.cancelProcessor() },
+                        modifier = Modifier.testTag(GodTags.GM_PROCESSOR_CANCEL),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gm_processor_cancel),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 },
             )
         }

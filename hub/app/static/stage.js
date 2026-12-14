@@ -4,6 +4,7 @@
 // ============================================================
 // Minimal encounter-stage island. Three.js is pinned at 0.170.0 (jsDelivr).
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { MessageBus, applyScenePatch } from './message_bus.js';
 
 const THREE_VERSION = '0.170.0';
 const mount = document.getElementById('three-mount');
@@ -18,10 +19,41 @@ if (requestedCampaignId && Number.isSafeInteger(requestedNumber) &&
 }
 
 let sceneData = null;
+let sceneEncounterId = null;
 let ws = null;
 let renderer = null;
 let threeScene = null;
 let camera = null;
+
+// MessageBus (REA pass-1 §5.4a; Owlbear SDK MessageBus protocol, ported —
+// see message_bus.js). The stage page is a top-level page, not an embedded
+// panel, so no host handshake arrives and the bus stays dormant
+// (ready === false) until a plugin host embeds it. It is still the local
+// event hub for scene updates: both the WebSocket frames below and (later)
+// plugin postMessages dispatch through it, so handlers register once.
+const bus = new MessageBus(window.location.origin);
+bus.on('scene.full', (data) => {
+  if (data && data.scene) setScene(data.scene, data.encounter_id ?? null);
+});
+bus.on('scene.patch', (data) => {
+  if (!data || !Array.isArray(data.patches)) return;
+  if (!sceneData || (data.encounter_id ?? null) !== sceneEncounterId) {
+    // A patch is only meaningful against the scene it was diffed from.
+    // Never apply one blindly: the client either holds no scene or a
+    // different encounter's, so keep the last good scene and say so.
+    setStatus('Scene update arrived before the scene — use Fetch current scene.');
+    log('Ignored scene.patch: no matching scene held.');
+    return;
+  }
+  try {
+    const next = applyScenePatch(sceneData, data.patches);
+    setScene(next, sceneEncounterId);
+    log(`Applied ${data.patches.length} scene patch(es).`);
+  } catch (err) {
+    setStatus('Scene patch failed — use Fetch current scene.');
+    log(`scene.patch rejected: ${err.message}`);
+  }
+});
 
 function campaignId() {
   const n = Number(document.getElementById('campaign-id').value || 1);
@@ -86,23 +118,177 @@ function draw2d(scene) {
     );
   }
 
-  for (const token of (scene.tokens || [])) {
-    const cx = ox + token.x * cell + cell / 2;
-    const cy = oy + token.y * cell + cell / 2;
-    ctx.beginPath();
-    ctx.fillStyle = tokenColor(token);
-    ctx.arc(cx, cy, Math.max(3, cell * 0.32), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0b0d12';
-    ctx.font = `${Math.max(7, Math.floor(cell * 0.34))}px ui-sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText((token.name || '?').slice(0, 2).toUpperCase(), cx, cy);
+  // Layer order (REA pass-1 §5.1c; Owlbear SDK Layer vocabulary, PF2e
+  // subset): MAP < GRID < DRAWING < PROP < CHARACTER < RULER < FOG. Props
+  // and tokens share one draw pass sorted by layer, so a CHARACTER token
+  // always paints over a PROP under it. Fog is drawn last, after this
+  // pass (see drawFog) — never move the ruler pass after the fog call.
+  const layered = [];
+  for (const prop of (scene.props || [])) {
+    layered.push({ layer: prop.layer || 'PROP', draw: () => drawProp2d(ctx, prop, ox, oy, cell) });
   }
+  for (const token of (scene.tokens || [])) {
+    layered.push({ layer: token.layer || 'CHARACTER', draw: () => drawToken2d(ctx, token, ox, oy, cell) });
+  }
+  layered.sort((a, b) => layerRank(a.layer) - layerRank(b.layer));
+  for (const item of layered) item.draw();
+
+  // Rulers (REA pass-1 §5.6b; Owlbear SDK Ruler vocabulary): line + distance
+  // label, drawn after tokens and before the fog overlay.
+  drawRulers(ctx, scene, ox, oy, cell);
+
+  // Fog of war: polygon mask with holes (clean-room, REA pass-1 §5.3).
+  // Drawn last so unrevealed tokens sit under the fog; the even-odd fill
+  // leaves every cut hole (revealed area) transparent. A fog with no
+  // polygons keeps the old density-only behavior: nothing is drawn.
+  drawFog(ctx, scene, ox, oy, cell);
 
   ctx.strokeStyle = '#2a3142';
   ctx.lineWidth = 1;
   ctx.strokeRect(ox, oy, cell * gw, cell * gh);
+}
+
+const LAYER_ORDER = { MAP: 0, GRID: 1, DRAWING: 2, PROP: 3, CHARACTER: 4, RULER: 5, FOG: 6 };
+function layerRank(layer) {
+  const rank = LAYER_ORDER[String(layer || '').toUpperCase()];
+  return rank === undefined ? 3 : rank;
+}
+
+function drawProp2d(ctx, prop, ox, oy, cell) {
+  const cx = ox + prop.x * cell + cell / 2;
+  const cy = oy + prop.y * cell + cell / 2;
+  const half = Math.max(3, cell * 0.3);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(((Number(prop.rot) || 0) * Math.PI) / 180);
+  ctx.fillStyle = '#8d6e63';
+  ctx.fillRect(-half, -half, half * 2, half * 2);
+  ctx.strokeStyle = '#d4af37';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(-half, -half, half * 2, half * 2);
+  ctx.restore();
+  ctx.fillStyle = '#0b0d12';
+  ctx.font = `${Math.max(7, Math.floor(cell * 0.3))}px ui-sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((prop.type || '?').slice(0, 1).toUpperCase(), cx, cy);
+}
+
+function drawToken2d(ctx, token, ox, oy, cell) {
+  const cx = ox + token.x * cell + cell / 2;
+  const cy = oy + token.y * cell + cell / 2;
+  ctx.beginPath();
+  ctx.fillStyle = tokenColor(token);
+  ctx.arc(cx, cy, Math.max(3, cell * 0.32), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0b0d12';
+  ctx.font = `${Math.max(7, Math.floor(cell * 0.34))}px ui-sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((token.name || '?').slice(0, 2).toUpperCase(), cx, cy);
+  // Rotation tick: token.rotation is degrees clockwise, 0 = facing up.
+  const rot = Number(token.rotation);
+  if (Number.isFinite(rot) && rot !== 0) {
+    const angle = (rot * Math.PI) / 180;
+    const r = Math.max(3, cell * 0.32);
+    ctx.strokeStyle = '#0b0d12';
+    ctx.lineWidth = Math.max(1, cell * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(angle) * r, cy - Math.cos(angle) * r);
+    ctx.stroke();
+  }
+}
+
+// Distance math mirrors hub/app/agents/map_maker.py distance_cells.
+function rulerDistanceCells(ruler, grid) {
+  const dx = Math.abs((ruler.end?.x ?? 0) - (ruler.start?.x ?? 0));
+  const dy = Math.abs((ruler.end?.y ?? 0) - (ruler.start?.y ?? 0));
+  const measurement = String(ruler.measurement || grid?.measurement || 'alternating').toLowerCase();
+  if (measurement === 'chebyshev') return Math.max(dx, dy);
+  if (measurement === 'manhattan') return dx + dy;
+  if (measurement === 'euclidean') return Math.hypot(dx, dy);
+  const straight = Math.max(dx, dy) - Math.min(dx, dy);
+  const diagonals = Math.min(dx, dy);
+  return straight + Math.floor(diagonals / 2) * 3 + (diagonals % 2);
+}
+
+function drawRulers(ctx, scene, ox, oy, cell) {
+  const rulers = Array.isArray(scene.rulers) ? scene.rulers : [];
+  if (!rulers.length) return;
+  const scale = parseFloat(String(scene.grid?.scale || '5ft')) || 5;
+  for (const ruler of rulers) {
+    const x0 = ox + (Number(ruler.start?.x ?? 0) + 0.5) * cell;
+    const y0 = oy + (Number(ruler.start?.y ?? 0) + 0.5) * cell;
+    const x1 = ox + (Number(ruler.end?.x ?? 0) + 0.5) * cell;
+    const y1 = oy + (Number(ruler.end?.y ?? 0) + 0.5) * cell;
+    ctx.save();
+    ctx.strokeStyle = '#ffd54f';
+    ctx.lineWidth = Math.max(1.5, cell * 0.06);
+    if (String(ruler.style || 'FILLED').toUpperCase() === 'DASHED') {
+      ctx.setLineDash([Math.max(4, cell * 0.25), Math.max(3, cell * 0.15)]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffd54f';
+    ctx.beginPath();
+    ctx.arc(x0, y0, Math.max(2, cell * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x1, y1, Math.max(2, cell * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+    const cells = rulerDistanceCells(ruler, scene.grid);
+    const feet = cells * scale;
+    const fmt = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+    const label = `${fmt(feet)} ft (${fmt(cells)} cells)`;
+    ctx.font = `${Math.max(9, Math.floor(cell * 0.32))}px ui-sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const lx = (x0 + x1) / 2;
+    const ly = (y0 + y1) / 2 - 3;
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillText(label, lx + 1, ly + 1);
+    ctx.fillStyle = '#ffd54f';
+    ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
+}
+
+function drawFog(ctx, scene, ox, oy, cell) {
+  const fog = scene && scene.fog;
+  const polygons = fog && Array.isArray(fog.polygons) ? fog.polygons : [];
+  if (!polygons.length) return;
+  const path = new Path2D();
+  for (const poly of polygons) {
+    const points = Array.isArray(poly.points) ? poly.points : [];
+    if (points.length < 3) continue;
+    traceRing(path, points, ox, oy, cell);
+    for (const hole of (Array.isArray(poly.holes) ? poly.holes : [])) {
+      if (Array.isArray(hole) && hole.length >= 3) traceRing(path, hole, ox, oy, cell);
+    }
+  }
+  ctx.save();
+  ctx.fillStyle = fog.color || '#0a0d14';
+  ctx.globalAlpha = fog.filled === false ? 0 : 0.88;
+  if (fog.filled !== false) ctx.fill(path, 'evenodd');
+  if (fog.stroke_width > 0) {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = fog.color || '#0a0d14';
+    ctx.lineWidth = Math.max(1, Number(fog.stroke_width) || 1);
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+
+function traceRing(path, points, ox, oy, cell) {
+  path.moveTo(ox + Number(points[0][0]) * cell, oy + Number(points[0][1]) * cell);
+  for (let i = 1; i < points.length; i++) {
+    path.lineTo(ox + Number(points[i][0]) * cell, oy + Number(points[i][1]) * cell);
+  }
+  path.closePath();
 }
 
 // ── 3D view ──────────────────────────────────────────────────────────
@@ -254,8 +440,9 @@ function renderStage3d(scene) {
   renderer.render(threeScene, camera);
 }
 
-function setScene(scene) {
+function setScene(scene, encounterId = null) {
   sceneData = scene;
+  sceneEncounterId = encounterId;
   draw2d(scene);
   renderStage3d(scene);
   setStatus(
@@ -291,7 +478,9 @@ function connectStage() {
     let data;
     try { data = JSON.parse(event.data); } catch (_) { return; }
     if (data.type === 'encounter_stage' && data.scene) {
-      setScene(data.scene);
+      bus.emit('scene.full', { scene: data.scene, encounter_id: data.encounter_id ?? null });
+    } else if (data.type === 'scene.patch' && Array.isArray(data.patches)) {
+      bus.emit('scene.patch', { patches: data.patches, encounter_id: data.encounter_id ?? null });
     } else if (data.type === 'chunk' && data.text) {
       log(data.text);
     } else if (data.type === 'error') {
@@ -328,7 +517,7 @@ async function fetchScene() {
     });
     const body = await resp.json();
     if (!resp.ok) throw new Error(body.detail || ('HTTP ' + resp.status));
-    if (body.scene) setScene(body.scene);
+    if (body.scene) setScene(body.scene, body.encounter_id ?? null);
     else setStatus('No scene returned.');
   } catch (err) {
     setStatus('Fetch failed: ' + err.message);

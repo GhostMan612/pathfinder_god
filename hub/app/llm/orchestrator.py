@@ -24,7 +24,12 @@ from typing import ClassVar, Self
 
 from pydantic import ValidationError
 
-from app.agents.encounter_stage import attach_stage_scene, stage_event
+from app.agents.encounter_stage import (
+    attach_stage_scene,
+    scene_from_state,
+    stage_event,
+    stage_update_event,
+)
 from app.agents.encounter_state import EncounterStateError
 from app.agents.npc_compiler import NPC_COMPILER_TOOLS, NPCCompilerAgent
 from app.agents.rules_lawyer import (
@@ -800,7 +805,8 @@ class LLMOrchestrator:
             for h in hits
         ]
 
-        self._record_live_note(original_prompt, answer, campaign_id)
+        # No live note: fallback text is not the GM's answer, and session
+        # notes feed later prompts (audit M14).
         return LLMResult(
             answer=answer,
             backend="raw-excerpts",
@@ -882,7 +888,14 @@ class LLMOrchestrator:
         ):
             scene = attach_stage_scene(self.repo, campaign_id, encounter)
             if scene is not None:
-                stage = stage_event(encounter, scene)
+                # The GM tool may pass an updated state (e.g. a fog reveal
+                # folded into the encounter state); when the previous
+                # encounter already carried a scene, send only the changed
+                # keys as a scene.patch frame. No previous scene (the
+                # common first-activation flow) falls back to the full
+                # encounter_stage snapshot, unchanged.
+                before = scene_from_state(previous.state)
+                stage = stage_update_event(encounter, before, scene)
                 refreshed = self.repo.get_encounter(campaign_id, encounter.id)
                 if refreshed is not None:
                     encounter = refreshed
@@ -1150,6 +1163,7 @@ class LLMOrchestrator:
         system = self._build_system_prompt(mode, edition) + self._campaign_block(campaign_id)
         original_prompt = prompt
         acc = []
+        fell_back = False
 
         try:
             context: list[dict] = []
@@ -1240,11 +1254,13 @@ class LLMOrchestrator:
 
         except Exception:
             logger.exception("Ollama stream failed")
+            # Search the player's own words, never the RAG/system prompt, and
+            # keep the fallback out of the session notes (audit M14).
+            fell_back = True
             try:
                 from app.rag.raw_fallback import search_rules
-                hits = await search_rules(prompt, edition=edition, limit=5, repo=self.repo)
-                text = self._format_raw_excerpts(hits, prompt)
-                acc.append(text)
+                hits = await search_rules(original_prompt, edition=edition, limit=5, repo=self.repo)
+                text = self._format_raw_excerpts(hits, original_prompt)
                 yield ("raw-excerpts", text)
             except Exception:
                 # Logged in full, yielded generically: the previous f"[Error:
@@ -1253,7 +1269,7 @@ class LLMOrchestrator:
                 logger.exception("raw fallback also failed")
                 yield ("error", "An internal error occurred.")
 
-        if acc:
+        if acc and not fell_back:
             self._record_live_note(original_prompt, "".join(acc), campaign_id)
 
     # ══════════════════════════════════════════════════════════════

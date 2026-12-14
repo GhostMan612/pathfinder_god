@@ -14,7 +14,7 @@
       },
       "sovereign-chain": {
         "type": "local",
-        "command": ["python3", "tools/chain-mcp/server.py"],
+        "command": ["python", "tools/chain-mcp/server.py"],
         "cwd": "."
       }
     }

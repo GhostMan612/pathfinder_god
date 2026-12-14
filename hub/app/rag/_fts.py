@@ -91,13 +91,17 @@ def normalize_edition(edition: str | None) -> str:
     Previously only the exact strings 'both', '2e', '1e', '2E', '1E' worked.
     Anything else ('Both', 'BOTH', 'pf2', '', 'both ') fell through to a
     `WHERE system = <uppercased input>` bind and silently matched nothing.
+
+    Single implementation: ``app.rag.search`` imports this one. Unknown
+    spellings fall back to 'both' (search both editions) rather than
+    passing the raw string through to a query that can match nothing.
     """
     value = (edition or "").strip().lower()
     if value in ("", "both", "all", "any", "default"):
         return "both"
-    if value in ("1e", "1", "pf1", "pathfinder1", "first"):
+    if value in ("1e", "1", "pf1", "pf1e", "pathfinder1", "pathfinder 1e", "pathfinder first edition", "first"):
         return "1e"
-    if value in ("2e", "2", "pf2", "remaster", "second"):
+    if value in ("2e", "2", "pf2", "pf2e", "pathfinder2", "pathfinder 2e", "pathfinder second edition", "remaster", "second"):
         return "2e"
     return "both"
 

@@ -7,6 +7,8 @@
 Generate endpoints — Typed generators (character, npc, monster, boss, map, campaign, encounter).
 """
 
+import asyncio
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path
@@ -18,11 +20,12 @@ from app.agents.npc_compiler import NPCCompilerAgent
 from app.agents.rules_lawyer import RulesLawyerAgent
 from app.agents.world_builder import WorldBuilderAgent
 from app.api.deps import get_repo
-from app.api.security import require_auth
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.ollama_client import OllamaClient
 from app.llm.orchestrator import LLMOrchestrator
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/generate", tags=["gm"])
 
@@ -118,7 +121,13 @@ async def build_character_endpoint(
     lawyer = RulesLawyerAgent(repo)
     agent = CharacterBuilderAgent(llm, lawyer)
     try:
-        result: BuildResult = await agent.build(request.prompt)
+        # WO-07: one turn budget for the whole build, retries included.
+        result: BuildResult = await asyncio.wait_for(
+            agent.build(request.prompt), timeout=settings.llm_turn_budget_s
+        )
+    except (TimeoutError, asyncio.TimeoutError):
+        logger.warning("character build exceeded its %.1fs budget", settings.llm_turn_budget_s)
+        raise HTTPException(status_code=504, detail="Generation timed out") from None
     finally:
         # try/finally: _validate_with_lawyer runs outside any internal try, so
         # an exception there leaked the httpx client and its socket pool.
@@ -139,7 +148,6 @@ async def build_character_endpoint(
 async def build_npc_endpoint(
     request: BuildNPCRequest,
     repo: CampaignRepository = Depends(get_repo),
-    user: dict = Depends(require_auth),
 ) -> BuildNPCResponse:
     agent = NPCCompilerAgent(repo)
     try:
@@ -208,7 +216,6 @@ async def build_boss_endpoint(request: BuildMonsterRequest) -> BuildMonsterRespo
 async def build_world_endpoint(
     request: BuildWorldRequest,
     repo: CampaignRepository = Depends(get_repo),
-    user: dict = Depends(require_auth),
 ) -> BuildWorldResponse:
     settings = get_settings()
     llm = OllamaClient(settings.ollama_host)
@@ -286,11 +293,20 @@ async def generate_endpoint(
 
     orchestrator = LLMOrchestrator(repo)
     try:
-        result = await orchestrator.generate(
-            prompt=request.prompt,
-            edition=request.edition,
-            mode=kind,
-        )
+        try:
+            result = await asyncio.wait_for(
+                orchestrator.generate(
+                    prompt=request.prompt,
+                    edition=request.edition,
+                    mode=kind,
+                ),
+                timeout=get_settings().llm_ask_budget_s,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "POST /generate/%s timed out after %.1fs", kind, get_settings().llm_ask_budget_s
+            )
+            raise HTTPException(status_code=503, detail="Local LLM timed out.") from None
     finally:
         await orchestrator.close()
     return GenerateResponse(

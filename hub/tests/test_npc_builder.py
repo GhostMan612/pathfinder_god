@@ -4,7 +4,9 @@
 # ============================================================
 """Tests for the rewritten NPCCompilerAgent (LLM + Pydantic, template fallback)."""
 
+import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -54,6 +56,12 @@ class _SeqFakeLlm:
 class _RaisingLlm:
     async def generate(self, **kwargs):
         raise RuntimeError("connection refused")
+
+
+class _HangingLlm:
+    async def generate(self, **kwargs):
+        await asyncio.sleep(3600)
+        return ""
 
 
 def _agent(payloads, tmp_path: Path) -> NPCCompilerAgent:
@@ -206,3 +214,25 @@ class TestNpcEndpoint:
             json={"concept": "dwarven alchemist shopkeep", "campaign_id": 2},
         )
         assert r.status_code == 401
+
+
+class TestNpcBuilderAttemptTimeout:
+    @pytest.mark.asyncio
+    async def test_hanging_llm_falls_back_to_template_within_attempt_budget(
+        self, tmp_path: Path
+    ):
+        """A builder whose LLM never answers must time out per attempt
+        (llm_builder_attempt_timeout_s) and fall back to the deterministic
+        template instead of hanging up to 3 x 600 s (H3)."""
+        repo = CampaignRepository(str(tmp_path / "campaign.db"))
+        agent = NPCCompilerAgent(repo, llm=_HangingLlm())
+        agent.settings = agent.settings.model_copy(
+            update={"llm_builder_attempt_timeout_s": 0.5}
+        )
+        started = time.monotonic()
+        result = await agent.build("cranky level 5 Dwarven alchemist shopkeep")
+        elapsed = time.monotonic() - started
+        assert elapsed < 5.0
+        assert result.valid is True
+        assert result.source == "fallback"
+        assert result.attempts == 3

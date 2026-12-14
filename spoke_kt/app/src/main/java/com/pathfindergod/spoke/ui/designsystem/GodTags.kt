@@ -123,6 +123,7 @@ object GodTags {
     const val GM_STATUS = "pg:gm:status"
     const val GM_PROCESSOR_DIALOG = "pg:gm:processor:dialog"
     const val GM_PROCESSOR_SUBMIT = "pg:gm:processor:submit"
+    const val GM_PROCESSOR_CANCEL = "pg:gm:processor:cancel"
 
     fun gmChoice(index: Int): String = "pg:gm:choice:$index"
     fun gmProcessorOption(index: Int): String = "pg:gm:processor:option:$index"
@@ -131,6 +132,7 @@ object GodTags {
     fun settingsTrack(key: String): String = "pg:settings:track:$key"
     const val SETTINGS_CONNECT = "pg:settings:connect"
     const val SETTINGS_API_KEY = "pg:settings:api_key"
+    const val SETTINGS_CERT_PIN = "pg:settings:cert_pin"
     const val SETTINGS_REPLACE_KEY = "pg:settings:replace_key"
     const val SETTINGS_CLEAR_KEY = "pg:settings:clear_key"
     const val SETTINGS_VAULT_RESET = "pg:settings:vault_reset"

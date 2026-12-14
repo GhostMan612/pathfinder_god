@@ -141,7 +141,7 @@ class LLMRouter:
             )
             return text if text and text.strip() else None
         except Exception as exc:
-            print(f"[Ollama] error: {exc}")
+            logger.warning("[Ollama] error: %s", exc)
             return None
 
     async def _ollama_stream(
@@ -159,4 +159,4 @@ class LLMRouter:
             ):
                 yield chunk
         except Exception as exc:
-            print(f"[Ollama] stream error: {exc}")
+            logger.warning("[Ollama] stream error: %s", exc)

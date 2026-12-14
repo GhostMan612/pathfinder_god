@@ -17,7 +17,7 @@
       <div class="rail-label">Campaigns</div>
       <nav class="campaign-list" aria-label="Campaigns">
         {% for c in campaigns %}
-          <a class="campaign-link{% if c.id == campaign.id %} active{% endif %}"
+          <a class="campaign-link{% if campaign and c.id == campaign.id %} active{% endif %}"
              href="/play?campaign_id={{ c.id }}">
             <span class="campaign-name">{{ c.name }}</span>
             <span class="campaign-edition">{{ c.edition }}</span>
@@ -38,7 +38,7 @@
       </form>
 
       <div class="rail-foot">
-        <a href="/stage?campaign_id={{ campaign.id }}">3D stage</a>
+        {% if campaign %}<a href="/stage?campaign_id={{ campaign.id }}">3D stage</a>{% endif %}
         <a href="/docs">API</a>
         <form method="post" action="/play/logout">
           <button class="link-button" type="submit">Sign out</button>

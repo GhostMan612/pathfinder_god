@@ -27,11 +27,16 @@ class OllamaError(Exception):
 
 
 class OllamaClient:
-    def __init__(self, host: str = "http://127.0.0.1:11450"):
-        # Kept for callers/tests that pass a host. The process-wide gateway
-        # owns the actual endpoint (settings.ollama_host).
-        self.host = host.rstrip("/")
+    def __init__(self, host: str | None = None):
+        # A given host is where this client's requests go; without one they
+        # follow settings.ollama_host. Either way they share the one gateway
+        # queue, so the in-flight cap still covers every caller.
+        self._host = host.rstrip("/") if host else None
         self._gateway = get_gateway()
+
+    @property
+    def host(self) -> str:
+        return self._host or self._gateway.base_url
 
     async def close(self) -> None:
         """No-op: the shared gateway owns its client connection pool."""
@@ -64,6 +69,7 @@ class OllamaClient:
                 format=format,
                 task=task or ("builder" if format == "json" else "chat"),
                 priority=priority,
+                base_url=self._host,
             )
         except httpx.HTTPError as e:
             logger.error(f"Ollama generate failed: {e}")
@@ -86,6 +92,7 @@ class OllamaClient:
                 model=model,
                 task=task,
                 priority=priority,
+                base_url=self._host,
             ):
                 yield chunk
         except httpx.HTTPError as e:
@@ -95,7 +102,7 @@ class OllamaClient:
     async def embeddings(self, text: str, model: str = "nomic-embed-text") -> list[float]:
         """Get embeddings for text."""
         try:
-            return await self._gateway.embeddings(text, model=model)
+            return await self._gateway.embeddings(text, model=model, base_url=self._host)
         except httpx.HTTPError as e:
             logger.error(f"Ollama embeddings failed: {e}")
             raise OllamaError(f"Ollama embeddings failed: {e}") from e
@@ -125,6 +132,7 @@ class OllamaClient:
                 num_predict=num_predict,
                 task=task,
                 priority=priority,
+                base_url=self._host,
             )
         except httpx.HTTPError as e:
             logger.error(f"Ollama chat failed: {e}")
@@ -147,6 +155,7 @@ class OllamaClient:
                 tools=tools,
                 task=task,
                 priority=priority,
+                base_url=self._host,
             ):
                 yield message
         except httpx.HTTPError as e:

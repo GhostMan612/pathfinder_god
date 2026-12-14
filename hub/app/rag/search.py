@@ -11,29 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.rag._fts import build_match_query as _safe_match_query
+from app.rag._fts import normalize_edition
 
-_1E_ALIASES = {"1e", "pf1", "pf1e", "pathfinder 1e", "pathfinder1", "pathfinder first edition"}
-_2E_ALIASES = {"2e", "pf2", "pf2e", "pathfinder 2e", "pathfinder2", "pathfinder second edition"}
-_BOTH_ALIASES = {"both", "all", "any", "default", ""}
 _EDITION_DB_HINTS = {
     "1e": {"pathfinder_god.db", "pathfinder_rag.db", "pathfinder_rag_v2.db", "pathfinder_rag_v2_spoke.db", "pathfinder_1e_rag.db"},
     "2e": {"pathfinder_god.db", "pathfinder_rag.db", "pathfinder_rag_v2.db", "pathfinder_rag_v2_spoke.db", "pathfinder_2e_rag.db"},
 }
 _V2_TABLES = {"entities", "rules_fts", "entity_traits", "entity_edges"}
 _BM25_WEIGHTS = (1.0, 1.0, 10.0, 1.0, 1.0)
-
-
-def normalize_edition(raw_edition: str | None) -> str:
-    if raw_edition is None:
-        return "both"
-    cleaned = str(raw_edition).strip().lower()
-    if cleaned in _1E_ALIASES:
-        return "1e"
-    if cleaned in _2E_ALIASES:
-        return "2e"
-    if cleaned in _BOTH_ALIASES:
-        return "both"
-    return cleaned
 
 
 def _data_dir() -> Path:

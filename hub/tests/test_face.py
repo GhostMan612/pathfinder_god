@@ -10,6 +10,8 @@ campaign data with the existing API key when one is configured.
 """
 from __future__ import annotations
 
+import re
+
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_repo
@@ -97,6 +99,9 @@ def test_face_dashboard_fragment_refreshes(authenticated_client: TestClient):
 
 def test_face_turn_stream_emits_start_dice_narration_end(authenticated_client: TestClient):
     _, campaign = _seed_campaign()
+    # WO-10: the stream needs the page's CSRF token (cookie + query).
+    page = authenticated_client.get(f"/play?campaign_id={campaign.id}")
+    token = re.search(r'data-csrf="([^"]+)"', page.text).group(1)
 
     response = authenticated_client.get(
         "/play/turn/stream",
@@ -104,6 +109,7 @@ def test_face_turn_stream_emits_start_dice_narration_end(authenticated_client: T
             "campaign_id": campaign.id,
             "action": "I attack the nearest monster.",
             "seed": 7,
+            "csrf": token,
         },
     )
 

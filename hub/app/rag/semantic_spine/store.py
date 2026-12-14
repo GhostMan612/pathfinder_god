@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -16,6 +17,8 @@ import sys
 from contextlib import closing
 from pathlib import Path
 from typing import Protocol
+
+logger = logging.getLogger(__name__)
 
 try:
     import sqlite_vec
@@ -52,25 +55,34 @@ def _source_stamp(source: Path) -> str:
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _load_vec(conn: sqlite3.Connection) -> bool:
+def _load_vec_with_reason(conn: sqlite3.Connection) -> str | None:
+    """Load the sqlite-vec extension, returning the failure reason or None."""
     if sqlite_vec is None:
-        return False
+        return "sqlite_vec package is not available"
     try:
         conn.enable_load_extension(True)
         sqlite_vec.load(conn)
         conn.enable_load_extension(False)
-        return True
-    except Exception:
+        return None
+    except Exception as exc:
         try:
             conn.enable_load_extension(False)
         except Exception:
             pass
-        return False
+        return f"sqlite_vec failed to load ({type(exc).__name__}: {exc})"
 
 
-def _ensure_vec_index(conn: sqlite3.Connection, dimensions: int) -> bool:
-    if not _load_vec(conn):
-        return False
+def _load_vec(conn: sqlite3.Connection) -> bool:
+    return _load_vec_with_reason(conn) is None
+
+
+def _ensure_vec_index_with_reason(
+    conn: sqlite3.Connection, dimensions: int
+) -> tuple[bool, str | None]:
+    """Build the vec0 index, returning (ok, reason); reason is None when ok."""
+    reason = _load_vec_with_reason(conn)
+    if reason is not None:
+        return False, reason
     try:
         conn.execute(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vectors USING vec0(embedding float[{dimensions}])"
@@ -81,9 +93,14 @@ def _ensure_vec_index(conn: sqlite3.Connection, dimensions: int) -> bool:
                 "INSERT INTO chunk_vectors(rowid, embedding) SELECT rowid, embedding FROM entries"
             )
             conn.commit()
-        return True
-    except (sqlite3.Error, ValueError):
-        return False
+        return True, None
+    except (sqlite3.Error, ValueError) as exc:
+        return False, f"chunk_vectors index build failed ({type(exc).__name__}: {exc})"
+
+
+def _ensure_vec_index(conn: sqlite3.Connection, dimensions: int) -> bool:
+    ok, _reason = _ensure_vec_index_with_reason(conn, dimensions)
+    return ok
 
 
 class SemanticStore:
@@ -121,6 +138,13 @@ class SemanticStore:
                     if not check or check[0] != "ok":
                         return {"state": "corrupt"}
                 manifest = dict(conn.execute("SELECT key, value FROM manifest"))
+                has_vec_table = (
+                    conn.execute(
+                        "SELECT COUNT(*) FROM sqlite_master "
+                        "WHERE type = 'table' AND name = 'chunk_vectors'"
+                    ).fetchone()[0]
+                    > 0
+                )
         except (sqlite3.DatabaseError, OSError):
             return {"state": "unreadable"}
         if manifest.get("schema_version") != self.schema_version:
@@ -131,6 +155,18 @@ class SemanticStore:
             return {"state": "source-unavailable"}
         if manifest.get("source_stamp") != stamp:
             return {"state": "stale", **manifest}
+        if manifest.get("vec_available") == "false":
+            return {"state": "degraded", **manifest}
+        if manifest.get("vec_available") is None and not has_vec_table:
+            return {
+                "state": "degraded",
+                **manifest,
+                "vec_available": "false",
+                "vec_reason": (
+                    "sidecar built before vec availability was recorded "
+                    "and has no chunk_vectors table"
+                ),
+            }
         return {"state": "ready", **manifest}
 
     def build(
@@ -299,6 +335,16 @@ class SemanticStore:
                 for (entry_id,) in dst.execute("SELECT id FROM entries ORDER BY id"):
                     row_digest.update(entry_id.encode("ascii"))
 
+                vec_ok, vec_reason = _ensure_vec_index_with_reason(dst, dimensions)
+                if not vec_ok:
+                    logger.warning(
+                        "Semantic sidecar built without a working sqlite-vec index "
+                        "(%s); publishing as degraded - vector search unavailable, "
+                        "lexical fallback applies",
+                        vec_reason,
+                    )
+                    dst.execute("DROP TABLE IF EXISTS chunk_vectors")
+
                 final_manifest = {
                     "schema_version": self.schema_version,
                     "model_identity": model_identity,
@@ -308,12 +354,14 @@ class SemanticStore:
                     "rows": str(total_parents),
                     "chunks": str(total_chunks),
                     "row_digest": row_digest.hexdigest(),
+                    "vec_available": "true" if vec_ok else "false",
                 }
+                if not vec_ok:
+                    final_manifest["vec_reason"] = vec_reason or "sqlite-vec unavailable"
                 dst.execute("DELETE FROM manifest")
                 dst.executemany("INSERT INTO manifest VALUES (?,?)", final_manifest.items())
                 dst.execute("CREATE INDEX IF NOT EXISTS idx_entries_system ON entries(system)")
                 dst.execute("CREATE INDEX IF NOT EXISTS idx_entries_parent ON entries(parent_id)")
-                _ensure_vec_index(dst, dimensions)
                 dst.commit()
                 checked = dst.execute("PRAGMA integrity_check").fetchone()[0]
                 if checked != "ok":
@@ -324,7 +372,7 @@ class SemanticStore:
         if self.index_path.is_file():
             shutil.copy2(self.index_path, Path(str(self.index_path) + ".bak"))
         os.replace(staging, self.index_path)
-        return {"state": "ready", **final_manifest}
+        return {"state": "degraded" if not vec_ok else "ready", **final_manifest}
 
     def search_vector(
         self,
@@ -332,9 +380,19 @@ class SemanticStore:
         edition: str,
         limit: int = 10,
     ) -> list[RankedRule]:
+        """Vector search over the sidecar.
+
+        A sidecar in ``degraded`` state is usable but has no vec0 index: the
+        vec0 attempt is skipped outright (the flag is checked once here, so a
+        read-only connection never pays a failed ``CREATE VIRTUAL TABLE``
+        per query) and the stored-embedding scan in ``_system_candidates``
+        runs instead. The production hybrid path never reaches this on a
+        degraded sidecar - the adapter falls back to lexical FTS5 first.
+        """
         status = self.status(deep=False)
-        if status["state"] != "ready":
-            raise SemanticSpineError("Semantic index is not ready: " + status["state"])
+        state = status["state"]
+        if state not in ("ready", "degraded"):
+            raise SemanticSpineError("Semantic index is not ready: " + state)
         if status.get("source_path") != str(self.source_path):
             raise SemanticSpineError("Index was built against a different rules database path")
         dimensions = int(status["dimensions"])
@@ -351,10 +409,13 @@ class SemanticStore:
 
         results: list[RankedRule] = []
         with closing(self._readonly(self.index_path)) as conn:
-            try:
-                vec_ready = _ensure_vec_index(conn, dimensions)
-            except Exception:
+            if state == "degraded":
                 vec_ready = False
+            else:
+                try:
+                    vec_ready = _ensure_vec_index(conn, dimensions)
+                except Exception:
+                    vec_ready = False
             for system in preferred:
                 remaining = limit - len(results)
                 if remaining <= 0:
@@ -443,10 +504,15 @@ class SemanticStore:
     ) -> list[RankedRule]:
         """Best chunk per parent for one edition, highest score first.
 
-        At full corpus (~24k chunks per edition) a Python cosine per row costs
-        seconds per query. Embeddings are stored as little-endian float32, so
-        the whole edition is one memcpy into a matrix and one BLAS matmul.
-        The pure-Python path stays as the fallback when numpy is unavailable.
+        Designed fallback when vec0 is unavailable: a degraded sidecar (built
+        without a working sqlite-vec index) and a per-connection vec load
+        failure both land here. At full corpus (~24k chunks per edition) a
+        Python cosine per row costs seconds per query. Embeddings are stored
+        as little-endian float32, so the whole edition is one memcpy into a
+        matrix and one BLAS matmul. The pure-Python path stays as the fallback
+        when numpy is unavailable. The production hybrid path prefers the
+        lexical FTS5 fallback over this scan when the sidecar is degraded
+        (see the adapter); this scan is the direct-call fallback only.
         """
         try:
             import numpy as np
@@ -549,7 +615,7 @@ class SemanticStore:
 
     def search(self, query: str, edition: str, embedder: Embedder, limit: int = 10) -> list[RankedRule]:
         status = self.status(deep=False)
-        if status["state"] != "ready":
+        if status["state"] not in ("ready", "degraded"):
             raise SemanticSpineError("Semantic index is not ready: " + status["state"])
         if status.get("model_identity") != embedder.identity() or int(status["dimensions"]) != embedder.dimensions:
             raise SemanticSpineError("Embedding model or dimensions changed; rebuild index")

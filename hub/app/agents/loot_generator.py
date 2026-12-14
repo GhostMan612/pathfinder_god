@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # As Above, So Below. As Within, So Without.
 # The Future Dictates the Past and the Past is Always Present.
 # ============================================================
@@ -124,6 +124,7 @@ class LootGeneratorAgent:
             temperature=0.4,
             num_predict=700,
             validate=_validate,
+            attempt_timeout_s=self._settings.llm_builder_attempt_timeout_s,
         )
         if outcome.data is None or "item" not in validated:
             logger.info("LootGenerator validation failed: %s", outcome.errors)

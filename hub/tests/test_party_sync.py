@@ -32,7 +32,7 @@ def repo(tmp_path):
 @pytest.fixture
 def authed_client(repo):
     main.app.dependency_overrides[get_repo] = lambda: repo
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="http://127.0.0.1:8000")
     client.headers["X-API-Key"] = "pfg_test_key_12345"
     yield client
     main.app.dependency_overrides.clear()
@@ -41,7 +41,7 @@ def authed_client(repo):
 @pytest.fixture
 def unauthed_client(repo):
     main.app.dependency_overrides[get_repo] = lambda: repo
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="http://127.0.0.1:8000")
     yield client
     main.app.dependency_overrides.clear()
 
@@ -241,9 +241,10 @@ def test_api_sync_auth_rejection(unauthed_client):
     r1 = unauthed_client.post("/campaign/1/party/sync", json=payload)
     assert r1.status_code == 401
 
+    # WO-01: one rule everywhere, so a wrong key is a 401 like a missing one.
     unauthed_client.headers["X-API-Key"] = "wrong-bad-key"
     r2 = unauthed_client.post("/campaign/1/party/sync", json=payload)
-    assert r2.status_code == 403
+    assert r2.status_code == 401
 
 
 def test_repo_sync_rename_preserves_uuid_and_bumps_revision(repo):
@@ -667,10 +668,10 @@ def test_api_list_campaigns_requires_auth_and_returns_campaigns(repo):
 
     main.app.dependency_overrides[get_repo] = lambda: repo
     try:
-        unauth = TestClient(main.app)
+        unauth = TestClient(main.app, base_url="http://127.0.0.1:8000")
         assert unauth.get("/campaign/list").status_code == 401
 
-        auth = TestClient(main.app)
+        auth = TestClient(main.app, base_url="http://127.0.0.1:8000")
         auth.headers["X-API-Key"] = "pfg_test_key_12345"
         resp = auth.get("/campaign/list")
         assert resp.status_code == 200
@@ -698,7 +699,7 @@ def test_repo_and_api_reject_nonexistent_campaign_without_creating_it(tmp_path):
 
     main.app.dependency_overrides[get_repo] = lambda: fresh_repo
     try:
-        client = TestClient(main.app)
+        client = TestClient(main.app, base_url="http://127.0.0.1:8000")
         client.headers["X-API-Key"] = "pfg_test_key_12345"
         for url in ("/campaign/999/party/sync", "/campaign/party/sync?campaign_id=999"):
             resp = client.post(

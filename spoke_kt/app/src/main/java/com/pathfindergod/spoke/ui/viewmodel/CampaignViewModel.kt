@@ -11,6 +11,7 @@ import com.pathfindergod.spoke.R
 import com.pathfindergod.spoke.data.local.CampaignEntity
 import com.pathfindergod.spoke.data.repository.CampaignRepository
 import com.pathfindergod.spoke.ui.strings.UiText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +41,8 @@ class CampaignViewModel(
         viewModelScope.launch {
             try {
                 repository.createCampaign(name, description)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _state.value = _state.value.copy(
                     error = UiText.Resource(R.string.campaign_create_failed),
@@ -54,6 +57,8 @@ class CampaignViewModel(
             _state.value = _state.value.copy(isSummarizing = true, error = null)
             try {
                 repository.summarizeRecentEvents(events)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _state.value = _state.value.copy(
                     error = UiText.Resource(R.string.campaign_chronicler_silent),

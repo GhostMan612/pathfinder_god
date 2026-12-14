@@ -15,8 +15,12 @@ buffered JSON body.
 Auth is a browser-friendly wrapper over the existing API key: the login form
 verifies ``PFGOD_API_KEY`` against the configured SHA-256, then stores only a
 random in-process session token in an HttpOnly cookie. Header auth still works
-for tests and CLI clients. Keyless local installs are allowed, matching the
-hub's existing local-only mode.
+for tests and CLI clients. A keyless hub serves the face to this machine's
+loopback only, the same rule every other route follows (access_decision).
+
+Two routers: ``public_router`` carries the login page, the static assets and
+the root redirect; ``router`` carries everything else behind
+``require_face_access``, which sends a browser to the login page.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import time
 from contextlib import suppress
@@ -45,8 +50,9 @@ from fastapi.templating import Jinja2Templates
 from app.api.campaign import build_solo_loop
 from app.api.deps import get_repo
 from app.api.security import (
-    API_KEY_HEADER_NAME,
-    AUTHORIZATION_HEADER,
+    AccessDecision,
+    access_decision,
+    presented_key,
     verify_api_key,
 )
 from app.config import get_settings
@@ -54,7 +60,17 @@ from app.db.repository import CampaignRepository
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["face"])
+def require_face_access(request: Request) -> None:
+    """Router guard for the face: login redirect for pages, 401 for the stream."""
+    if face_authorized(request):
+        return
+    if request.url.path == "/play/turn/stream":
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    raise HTTPException(status_code=303, headers={"Location": "/play/login"})
+
+
+public_router = APIRouter(tags=["face"])
+router = APIRouter(tags=["face"], dependencies=[Depends(require_face_access)])
 
 APP_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = APP_DIR / "templates"
@@ -62,7 +78,16 @@ STATIC_DIR = APP_DIR / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 FACE_COOKIE = "pfgod_face"
+KEYLESS_FACE_ERROR = (
+    "This hub has no API key set, so it only opens on the computer it runs on."
+)
 FACE_SESSION_TTL_S = 12 * 60 * 60
+# WO-10: the turn stream is a GET (the face reads SSE with fetch), and a
+# top-level navigation carries the face cookie with no Origin header. The
+# stream therefore needs a token that only a page the hub rendered can read.
+CSRF_COOKIE = "pf_face_csrf"
+CSRF_COOKIE_PATH = "/play"
+_CSRF_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _FACE_SESSIONS: dict[str, float] = {}
 _TURN_DONE = object()
 
@@ -81,30 +106,57 @@ def _prune_sessions() -> None:
             _FACE_SESSIONS.pop(token, None)
 
 
-def _header_key(request: Request) -> str:
-    key = request.headers.get(API_KEY_HEADER_NAME) or ""
-    if key:
-        return key
-    auth = request.headers.get(AUTHORIZATION_HEADER) or ""
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return ""
-
-
 def face_authorized(request: Request) -> bool:
-    """True for keyless local mode, a valid API-key header, or a face cookie."""
-    expected = _expected_key()
-    if not expected:
+    """The shared access rule, plus the face's login cookie when a key is set.
+
+    Keyless: loopback only (access_decision). Keyed: a live face session
+    cookie, or a valid key in X-API-Key / Bearer.
+    """
+    client_host = request.client.host if request.client else None
+    key = presented_key(request.headers)
+    if access_decision(client_host, key, get_settings()) is AccessDecision.ALLOW:
         return True
+    if not _expected_key():
+        return False
 
     _prune_sessions()
     token = request.cookies.get(FACE_COOKIE) or ""
     expires_at = _FACE_SESSIONS.get(token)
-    if expires_at is not None and expires_at > time.monotonic():
-        return True
+    return expires_at is not None and expires_at > time.monotonic()
 
-    key = _header_key(request)
-    return bool(key) and verify_api_key(key, expected)
+
+def _csrf_token_for(request: Request) -> str:
+    """The page's CSRF token: the browser's existing one, or a new one.
+
+    Reusing a well-formed existing token keeps a second open tab working;
+    the value is still unreadable to any other site (HttpOnly, Strict).
+    """
+    existing = request.cookies.get(CSRF_COOKIE) or ""
+    if _CSRF_TOKEN_RE.match(existing):
+        return existing
+    return secrets.token_urlsafe(32)
+
+
+def _set_csrf_cookie(request: Request, response: Response, token: str) -> None:
+    response.set_cookie(
+        CSRF_COOKIE,
+        token,
+        max_age=FACE_SESSION_TTL_S,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",
+        path=CSRF_COOKIE_PATH,
+    )
+
+
+def _csrf_ok(request: Request, presented: str) -> bool:
+    """Token in the query must equal the cookie, and the fetch not be cross-site."""
+    if (request.headers.get("sec-fetch-site") or "").lower() == "cross-site":
+        return False
+    cookie = request.cookies.get(CSRF_COOKIE) or ""
+    if not cookie or not presented:
+        return False
+    return secrets.compare_digest(cookie.encode(), presented.encode())
 
 
 def _login_redirect(request: Request) -> RedirectResponse | None:
@@ -166,7 +218,7 @@ def _dashboard_context(
 # ── static assets ───────────────────────────────────────────────────────
 
 
-@router.get("/play/static/htmx.min.js", include_in_schema=False)
+@public_router.get("/play/static/htmx.min.js", include_in_schema=False)
 async def face_htmx() -> FileResponse:
     return FileResponse(
         STATIC_DIR / "vendor" / "htmx.min.js",
@@ -175,7 +227,7 @@ async def face_htmx() -> FileResponse:
     )
 
 
-@router.get("/play/static/face.js", include_in_schema=False)
+@public_router.get("/play/static/face.js", include_in_schema=False)
 async def face_js() -> FileResponse:
     return FileResponse(
         STATIC_DIR / "face.js",
@@ -184,7 +236,7 @@ async def face_js() -> FileResponse:
     )
 
 
-@router.get("/play/static/face.css", include_in_schema=False)
+@public_router.get("/play/static/face.css", include_in_schema=False)
 async def face_css() -> FileResponse:
     return FileResponse(
         STATIC_DIR / "face.css",
@@ -196,23 +248,25 @@ async def face_css() -> FileResponse:
 # ── pages ───────────────────────────────────────────────────────────────
 
 
-@router.get("/", include_in_schema=False)
+@public_router.get("/", include_in_schema=False)
 async def root_redirect() -> RedirectResponse:
     return RedirectResponse("/play", status_code=303)
 
 
-@router.get("/play/login", include_in_schema=False, response_class=HTMLResponse)
+@public_router.get("/play/login", include_in_schema=False, response_class=HTMLResponse)
 async def login_page(request: Request) -> Response:
     if face_authorized(request):
         return RedirectResponse("/play", status_code=303)
+    error = None if _expected_key() else KEYLESS_FACE_ERROR
     return templates.TemplateResponse(
         request=request,
         name="face/login.html",
-        context={"error": None},
+        context={"error": error},
+        status_code=200 if error is None else 403,
     )
 
 
-@router.post("/play/login", include_in_schema=False, response_class=HTMLResponse)
+@public_router.post("/play/login", include_in_schema=False, response_class=HTMLResponse)
 async def login_submit(
     request: Request,
     api_key: str = Form(""),
@@ -220,7 +274,14 @@ async def login_submit(
 ) -> Response:
     expected = _expected_key()
     if not expected:
-        return RedirectResponse("/play", status_code=303)
+        if face_authorized(request):
+            return RedirectResponse("/play", status_code=303)
+        return templates.TemplateResponse(
+            request=request,
+            name="face/login.html",
+            context={"error": KEYLESS_FACE_ERROR},
+            status_code=403,
+        )
     if not verify_api_key(api_key.strip(), expected):
         return templates.TemplateResponse(
             request=request,
@@ -263,20 +324,29 @@ async def face_home(
     if redirect is not None:
         return redirect
 
+    # WO-10: a GET never creates a campaign. With none yet, render the
+    # empty state; the rail's POST /play/campaigns form makes the first one.
     campaigns = repo.list_campaigns()
     if not campaigns:
-        repo.get_or_create_campaign(1, "Pathfinder God")
-        campaigns = repo.list_campaigns()
+        return templates.TemplateResponse(
+            request=request,
+            name="face/empty.html",
+            context={"campaigns": [], "campaign": None},
+        )
     selected = campaign_id or campaigns[0]["id"]
     if not repo.campaign_exists(selected):
         raise HTTPException(status_code=404, detail="Campaign not found")
 
     context = _campaign_context(repo, selected)
-    return templates.TemplateResponse(
+    csrf_token = _csrf_token_for(request)
+    context["csrf_token"] = csrf_token
+    response = templates.TemplateResponse(
         request=request,
         name="face/index.html",
         context=context,
     )
+    _set_csrf_cookie(request, response, csrf_token)
+    return response
 
 
 @router.get(
@@ -382,10 +452,15 @@ async def face_turn_stream(
     action: str = Query(..., min_length=1, max_length=4000),
     actor: str = Query("player", min_length=1, max_length=80),
     seed: int | None = Query(None),
+    csrf: str = Query("", max_length=128),
     repo: CampaignRepository = Depends(get_repo),
 ) -> Response:
     if not face_authorized(request):
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    # Keyless loopback mode needs no login cookie, so the token check applies
+    # there too: it is the only thing a foreign page cannot supply.
+    if not _csrf_ok(request, csrf):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
     if not repo.campaign_exists(campaign_id):
         raise HTTPException(status_code=404, detail="Campaign not found")
 
