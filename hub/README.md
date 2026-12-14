@@ -39,30 +39,60 @@ announces `_pathfindergod._tcp` over mDNS so the phone finds it automatically
 Settings live in `hub/.env` (see `.env.example`, `PFGOD_*` keys) — never commit it.
 
 The Hub reaches Ollama at `http://127.0.0.1:11450` (`config.py` default). Do not
-override it with `11434` in a local `.env`; if your daemon uses another port, set
+point it at Ollama's old default port in a local `.env`; if your daemon uses another port, set
 `PFGOD_OLLAMA_HOST` in the environment (environment variables win over `.env`) and
 verify with `curl.exe http://127.0.0.1:11450/api/tags`.
 
-### Running with Release HTTPS (TLS)
+### Running with Docker
 
-Release Android builds enforce HTTPS with public key pinning. To serve TLS from the Hub:
+`docker-compose.yml` runs the hub and its own Ollama container. Ollama
+publishes no port: the hub reaches it as `http://ollama:${PFGOD_OLLAMA_PORT:-11450}`
+on the compose network. Compose reads settings from the environment or a `.env`
+next to `docker-compose.yml`, never from `hub/.env`, and the image bakes in no
+`.env`.
 
-1. Generate the self-signed 10-year certificate (RSA 2048):
+- `PFGOD_API_KEY_SHA256` is required; `docker compose up` stops without it.
+- `PFGOD_PUBLISH_ADDR` picks the host address for port 8000 (default
+  `127.0.0.1`). For the phone, set the Wi-Fi address it dials.
+- `PFGOD_ALLOWED_CLIENT_CIDRS` optionally limits which clients may try the key.
+- `PFGOD_UID`/`PFGOD_GID` (default 1000) should own `./data` on the host.
+
+Check it (not run in CI or here):
+
+```sh
+PFGOD_API_KEY_SHA256=<hash> docker compose up -d
+curl -fsS -H "X-API-Key: <key>" http://${PFGOD_PUBLISH_ADDR:-127.0.0.1}:8000/ready
+docker compose port ollama 11450   # prints nothing: Ollama is not published
+```
+
+The hub warns at startup about unprefixed names it ignores (`OLLAMA_HOST`,
+`HOST`, `RAG_LIMIT` ...). `OLLAMA_HOST` set for `ollama serve` itself is fine.
+
+### Running with HTTPS (TLS) for a phone
+
+A phone on Wi-Fi sends its API key only over HTTPS, so a LAN hub needs TLS.
+
+1. Generate the self-signed 10-year certificate (RSA 2048), naming the address
+   in `PFGOD_HOST` as a SAN:
    ```powershell
-   C:\venv-hub\venv\Scripts\python.exe hub/scripts/make_hub_cert.py
+   & "$env:PFGOD_VENV\Scripts\python.exe" hub/scripts/make_hub_cert.py --san <PFGOD_HOST address>
    ```
-   This generates `data/tls/hub-cert.pem` and `data/tls/hub-key.pem` (git-ignored) and prints the OkHttp SHA-256 SPKI pin string (e.g. `HUB_CERT_PIN = "sha256/..."`).
+   This writes `hub.crt` and `hub.key` under `PFGOD_DATA_DIR\tls` (default
+   `data\tls`, git-ignored) and prints `HUB_CERT_PIN = "sha256/..."`.
+   If the Wi-Fi address changes, rerun it with `--force` and pair the phone again.
 
 2. Configure TLS in `hub/.env`:
    ```ini
    PFGOD_TLS_ENABLED=true
-   PFGOD_TLS_CERTFILE=../data/tls/hub-cert.pem
-   PFGOD_TLS_KEYFILE=../data/tls/hub-key.pem
+   PFGOD_TLS_CERTFILE=../data/tls/hub.crt
+   PFGOD_TLS_KEYFILE=../data/tls/hub.key
    ```
 
-3. Ensure the printed pin matches `HUB_CERT_PIN` in `spoke_kt/app/src/main/java/com/pathfindergod/spoke/data/network/HubTlsClient.kt`.
-
-4. Start the hub normally (`python -m app.main`). Uvicorn will bind HTTPS on port 8000 and mDNS will advertise `tls=1`. Plain HTTP development remains available by omitting or disabling `PFGOD_TLS_ENABLED`.
+3. Start the hub (`python -m app.main`). It logs `HUB_CERT_PIN = sha256/...` at
+   startup; type that pin into the app's **Settings → Certificate Pin**. See
+   [Pair a phone](../docs/setup-spoke-android.md#pair-a-phone). The pin is never
+   served over the network. With a LAN `PFGOD_HOST` and TLS off, the hub logs a
+   warning that phones cannot send the key.
 
 ## CLI (no phone / no server needed)
 

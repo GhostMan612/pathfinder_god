@@ -5,8 +5,10 @@
 
 """Loot Generator API — LLM concept + Rules Lawyer crafting validation."""
 
+import asyncio
+import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.agents.loot_generator import LootBuildResult, LootGeneratorAgent
@@ -15,6 +17,8 @@ from app.api.deps import get_repo
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.ollama_client import OllamaClient
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/generate", tags=["gm"])
 
@@ -41,7 +45,13 @@ async def generate_loot(
     lawyer = RulesLawyerAgent(repo)
     agent = LootGeneratorAgent(llm, lawyer)
     try:
-        result: LootBuildResult = await agent.build(request.prompt)
+        # WO-07: one turn budget for the whole build, retries included.
+        result: LootBuildResult = await asyncio.wait_for(
+            agent.build(request.prompt), timeout=settings.llm_turn_budget_s
+        )
+    except (TimeoutError, asyncio.TimeoutError):
+        logger.warning("loot build exceeded its %.1fs budget", settings.llm_turn_budget_s)
+        raise HTTPException(status_code=504, detail="Generation timed out") from None
     finally:
         # try/finally, not a bare close: LootGeneratorAgent.build awaits
         # calculate_dc outside any internal try, so an exception there used to

@@ -241,9 +241,10 @@ def test_api_sync_auth_rejection(unauthed_client):
     r1 = unauthed_client.post("/campaign/1/party/sync", json=payload)
     assert r1.status_code == 401
 
+    # WO-01: one rule everywhere, so a wrong key is a 401 like a missing one.
     unauthed_client.headers["X-API-Key"] = "wrong-bad-key"
     r2 = unauthed_client.post("/campaign/1/party/sync", json=payload)
-    assert r2.status_code == 403
+    assert r2.status_code == 401
 
 
 def test_repo_sync_rename_preserves_uuid_and_bumps_revision(repo):

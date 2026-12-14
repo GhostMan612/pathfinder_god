@@ -580,7 +580,8 @@ def test_repository_transaction_closes_connection_if_begin_fails(
 
     failed = FailedBegin()
     with monkeypatch.context() as patch:
-        patch.setattr("app.db.repository.sqlite3.connect", lambda path: failed)
+        # WO-09: repositories open connections through open_db.
+        patch.setattr("app.db.repos.base.open_db", lambda path: failed)
         with pytest.raises(sqlite3.OperationalError, match="locked"), repo.transaction():
             pytest.fail("transaction should not begin")
     assert failed.closed

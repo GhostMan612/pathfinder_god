@@ -19,8 +19,9 @@ from fastapi import WebSocketDisconnect
 from app.api.security import (
     _hostname_from_host_header,
     _hostname_from_origin,
-    _is_local_ip_literal,
+    allowed_local_hosts,
 )
+from app.config import Settings
 
 
 def test_missing_origin_allowed(client):
@@ -79,13 +80,14 @@ def test_null_origin_rejected(client):
     assert r.status_code == 403
 
 
-def test_lan_ip_origin_and_host_allowed(client):
-    """The /play face may be opened via the laptop's LAN IP (MB1-i3), so a
-    private-network IP literal is a legitimate origin/host here."""
+def test_unlisted_lan_ip_origin_and_host_rejected(client):
+    """WO-02 (audit M4): a private IP literal no longer passes as a group.
+    The /play face is opened via PFGOD_HOST, which the gate lists; any other
+    private address is a page the hub has no reason to trust."""
     r = client.get("/health", headers={"Origin": "http://192.168.4.144:8000"})
-    assert r.status_code == 200
+    assert r.status_code == 403
     r = client.get("/health", headers={"Host": "192.168.4.144:8000"})
-    assert r.status_code == 200
+    assert r.status_code == 403
 
 
 def test_public_ip_origin_rejected(client):
@@ -94,11 +96,12 @@ def test_public_ip_origin_rejected(client):
     assert r.status_code == 403
 
 
-def test_websocket_missing_origin_allowed(client):
+def test_websocket_missing_origin_allowed(authenticated_client):
     """Browsers and native clients without an Origin still connect."""
     # Starlette's TestClient hardcodes ws://testserver for WS connects, so
     # the loopback Host must be sent explicitly (see the harness note above).
-    with client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}):
+    # /stream needs the key since WO-01, so the keyed client is used here.
+    with authenticated_client.websocket_connect("/stream", headers={"Host": "127.0.0.1:8000"}):
         pass
 
 
@@ -125,10 +128,8 @@ def test_hostname_parsing_ipv6():
     assert _hostname_from_origin("null") is None
 
 
-def test_local_ip_literal_classification():
-    assert _is_local_ip_literal("127.0.0.1") is True
-    assert _is_local_ip_literal("::1") is True
-    assert _is_local_ip_literal("192.168.4.144") is True
-    assert _is_local_ip_literal("10.0.2.2") is True
-    assert _is_local_ip_literal("93.184.216.34") is False
-    assert _is_local_ip_literal("evil.example") is False
+def test_allowed_local_hosts_lists_bind_host_and_extra_names():
+    s = Settings(host="192.168.4.144", allowed_hosts=["PFGod-Hub.local."])
+    hosts = allowed_local_hosts(s)
+    assert {"localhost", "127.0.0.1", "::1", "10.0.2.2", "192.168.4.144", "pfgod-hub.local"} <= hosts
+    assert "0.0.0.0" not in allowed_local_hosts(Settings(host="0.0.0.0"))

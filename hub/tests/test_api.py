@@ -91,45 +91,45 @@ def test_health(client):
     assert "pathfinder_rag.db" in body["databases_found"]
 
 
-def test_rules_search(client):
-    r = client.get("/rules/search", params={"q": "flanking", "edition": "2e"})
+def test_rules_search(authenticated_client):
+    r = authenticated_client.get("/rules/search", params={"q": "flanking", "edition": "2e"})
     assert r.status_code == 200
     body = r.json()
     assert body["results"]
     assert body["results"][0]["system"] == "2E"
 
 
-def test_rules_search_edition_filter(client):
-    r = client.get("/rules/search", params={"q": "flanking", "edition": "2e"})
+def test_rules_search_edition_filter(authenticated_client):
+    r = authenticated_client.get("/rules/search", params={"q": "flanking", "edition": "2e"})
     assert r.status_code == 200
     assert all(h["system"] == "2E" for h in r.json()["results"])
 
-    r = client.get("/rules/search", params={"q": "flanking", "edition": "1e"})
+    r = authenticated_client.get("/rules/search", params={"q": "flanking", "edition": "1e"})
     assert r.status_code == 200
     assert all(h["system"] == "1E" for h in r.json()["results"])
 
-    r = client.get("/rules/search", params={"q": "flanking", "edition": "both"})
+    r = authenticated_client.get("/rules/search", params={"q": "flanking", "edition": "both"})
     assert r.status_code == 200
     systems = {h["system"] for h in r.json()["results"]}
     assert "2E" in systems
 
 
-def test_rules_search_empty_query(client):
+def test_rules_search_empty_query(authenticated_client):
     # An empty query is now a 422, not an empty 200: q carries min_length=1, so
     # a blank search is rejected up front instead of being turned into a MATCH
     # expression that could not match. Returning 200 with results=[] was the
     # old behaviour and encoded the missing bound.
-    r = client.get("/rules/search", params={"q": "", "edition": "2e"})
+    r = authenticated_client.get("/rules/search", params={"q": "", "edition": "2e"})
     assert r.status_code == 422
 
 
-def test_generate_invalid_kind_returns_400(client):
-    r = client.post("/generate/notakind", json={"prompt": "test"})
+def test_generate_invalid_kind_returns_400(authenticated_client):
+    r = authenticated_client.post("/generate/notakind", json={"prompt": "test"})
     assert r.status_code == 400
 
 
-def test_ask_local_only_backend(client):
-    r = client.post("/ask", json={"query": "test", "edition": "2e"})
+def test_ask_local_only_backend(authenticated_client):
+    r = authenticated_client.post("/ask", json={"query": "test", "edition": "2e"})
     assert r.status_code == 200
     assert r.json()["backend"] in ("ollama", "raw-excerpts")
 

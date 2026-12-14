@@ -55,8 +55,17 @@ def _build_rules_db(path: Path) -> None:
     conn.close()
 
 
+def _is_keyless(request) -> bool:
+    """True when the test opted into a fresh-install config with no API key."""
+    return request.node.get_closest_marker("keyless") is not None
+
+
+def _api_key_hash(keyless: bool) -> str:
+    return "" if keyless else hashlib.sha256(TEST_API_KEY.encode()).hexdigest()
+
+
 @pytest.fixture(autouse=True)
-def _hermetic_settings(rules_db_dir: Path, monkeypatch):
+def _hermetic_settings(rules_db_dir: Path, monkeypatch, request):
     """Point every bound get_settings reference at the temp rules DB.
 
     Modules that do `from app.config import get_settings` bind the real function
@@ -68,23 +77,27 @@ def _hermetic_settings(rules_db_dir: Path, monkeypatch):
     """
     import app.config
 
+    # `@pytest.mark.keyless` runs the test the way a fresh install runs: no
+    # API key anywhere. Without it every test saw a configured key, so the
+    # keyless default (the one users actually start with) was never exercised.
+    keyless = _is_keyless(request)
     test_settings = Settings(
         data_dir=rules_db_dir,
         campaign_state_path=rules_db_dir / "campaign_state.json",
         # get_current_user verified only that a key started with "pfg_", so this
         # fixture's hard-coded header authenticated without any comparison at
         # all. api_key_sha256 is the value the real Spoke must present.
-        api_key_sha256=hashlib.sha256(TEST_API_KEY.encode()).hexdigest(),
+        api_key_sha256=_api_key_hash(keyless),
     )
     monkeypatch.setattr(app.config, "get_settings", lambda: test_settings)
     # `Depends(get_settings)` captured the function object when the routes were
     # declared, so rebinding the module attribute alone did not affect
     # get_current_user. Set the env var and clear the lru_cache so the real
     # dependency re-reads a Settings that carries api_key_sha256.
-    monkeypatch.setenv(
-        "PFGOD_API_KEY_SHA256",
-        hashlib.sha256(TEST_API_KEY.encode()).hexdigest(),
-    )
+    if keyless:
+        monkeypatch.delenv("PFGOD_API_KEY_SHA256", raising=False)
+    else:
+        monkeypatch.setenv("PFGOD_API_KEY_SHA256", _api_key_hash(False))
     _cached_get_settings.cache_clear()
     for module_name, module in list(sys.modules.items()):
         if not module_name.startswith("app."):
@@ -99,8 +112,20 @@ def _hermetic_settings(rules_db_dir: Path, monkeypatch):
         RateLimitMiddleware,
         _api_rate_limiter,
         _auth_rate_limiter,
+        _ws_limiter,
     )
 
+    _ws_limiter.clear()
+    from app.api.monitoring import reset_probe_cache
+
+    reset_probe_cache()
+    # The LLM gateway is a process singleton whose dispatcher task belongs to
+    # the event loop that first used it. Each TestClient runs its own loop,
+    # so a gateway left over from an earlier test never dispatches and the
+    # next turn waits out its whole LLM budget. Start every test fresh.
+    from app.llm.gateway import get_gateway
+
+    get_gateway.cache_clear()
     _api_rate_limiter._requests.clear()
     _auth_rate_limiter._requests.clear()
     node = getattr(main.app, "middleware_stack", None)
@@ -130,7 +155,12 @@ def _no_live_ollama(monkeypatch):
     monkeypatch.setattr(spine_ollama, "urlopen", refuse)
 
 
-def _create_test_client(rules_db_dir: Path) -> TestClient:
+def _create_test_client(
+    rules_db_dir: Path,
+    *,
+    keyless: bool = False,
+    client_addr: tuple[str, int] | None = None,
+) -> TestClient:
     """Create a test client with a fake LLM that bypasses auth.
 
     Gemini §15.10: FakeLLM overrides orchestrator._agentic_chat + generate to avoid
@@ -139,7 +169,7 @@ def _create_test_client(rules_db_dir: Path) -> TestClient:
     test_settings = Settings(
         data_dir=rules_db_dir,
         campaign_state_path=rules_db_dir / "campaign_state.json",
-        api_key_sha256=hashlib.sha256(TEST_API_KEY.encode()).hexdigest(),
+        api_key_sha256=_api_key_hash(keyless),
     )
     svc = GodService(test_settings)
 
@@ -185,6 +215,8 @@ def _create_test_client(rules_db_dir: Path) -> TestClient:
     # later create_app() fail with "'CampaignStore' object has no attribute
     # 'router'". Nothing reads main.campaign; the store is test-local.
 
+    if client_addr is not None:
+        return TestClient(main.app, base_url="http://127.0.0.1:8000", client=client_addr)
     return TestClient(main.app, base_url="http://127.0.0.1:8000")
 
 
@@ -213,3 +245,33 @@ def authenticated_client(rules_db_dir: Path) -> TestClient:
     client = _create_test_client(rules_db_dir)
     client.headers["X-API-Key"] = TEST_API_KEY
     return client
+
+
+# Starlette's TestClient reports its peer as "testclient", which is neither
+# loopback nor a LAN address, so no existing test could tell the hub's own
+# machine apart from another device. These two clients name the socket peer
+# explicitly. 192.168.50.77 is a documented example address on a /24 the hub
+# never binds; it stands for "some other device on a private network".
+LOOPBACK_PEER = ("127.0.0.1", 50000)
+LAN_PEER = ("192.168.50.77", 50000)
+
+
+@pytest.fixture
+def loopback_client(rules_db_dir: Path, request) -> TestClient:
+    """A client whose socket peer is the hub's own loopback (or the emulator)."""
+    return _create_test_client(
+        rules_db_dir, keyless=_is_keyless(request), client_addr=LOOPBACK_PEER
+    )
+
+
+@pytest.fixture
+def lan_client(rules_db_dir: Path, request) -> TestClient:
+    """A client whose socket peer is another device on a private network."""
+    return _create_test_client(
+        rules_db_dir, keyless=_is_keyless(request), client_addr=LAN_PEER
+    )
+
+
+@pytest.fixture
+def keyed_headers() -> dict[str, str]:
+    return {"X-API-Key": TEST_API_KEY}

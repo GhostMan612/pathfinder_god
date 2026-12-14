@@ -132,6 +132,7 @@ object GodTags {
     fun settingsTrack(key: String): String = "pg:settings:track:$key"
     const val SETTINGS_CONNECT = "pg:settings:connect"
     const val SETTINGS_API_KEY = "pg:settings:api_key"
+    const val SETTINGS_CERT_PIN = "pg:settings:cert_pin"
     const val SETTINGS_REPLACE_KEY = "pg:settings:replace_key"
     const val SETTINGS_CLEAR_KEY = "pg:settings:clear_key"
     const val SETTINGS_VAULT_RESET = "pg:settings:vault_reset"

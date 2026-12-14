@@ -371,35 +371,35 @@ interface HubApi {
     @GET("campaign/list")
     suspend fun listCampaigns(): List<HubCampaignSummary>
 
-    @GET("homebrew/entities")
+    @GET("api/homebrew/entities")
     suspend fun listHomebrewEntities(
         @Query("system") system: String? = null,
         @Query("category") category: String? = null,
     ): List<HomebrewEntityDto>
 
-    @POST("homebrew/entities")
+    @POST("api/homebrew/entities")
     suspend fun createHomebrewEntity(@Body request: HomebrewEntityDto): HomebrewEntityDto
 
-    @PUT("homebrew/entities/{entity_id}")
+    @PUT("api/homebrew/entities/{entity_id}")
     suspend fun updateHomebrewEntity(
         @Path("entity_id") entityId: String,
         @Body request: HomebrewEntityDto,
     ): HomebrewEntityDto
 
-    @DELETE("homebrew/entities/{entity_id}")
+    @DELETE("api/homebrew/entities/{entity_id}")
     suspend fun deleteHomebrewEntity(@Path("entity_id") entityId: String): BooleanResult
 
-    @GET("campaigns/{campaign_id}/rule-overrides")
+    @GET("api/campaigns/{campaign_id}/rule-overrides")
     suspend fun listRuleOverrides(@Path("campaign_id") campaignId: String): List<CampaignRuleOverrideDto>
 
-    @PUT("campaigns/{campaign_id}/rule-overrides/{target_entity_id}")
+    @PUT("api/campaigns/{campaign_id}/rule-overrides/{target_entity_id}")
     suspend fun setRuleOverride(
         @Path("campaign_id") campaignId: String,
         @Path("target_entity_id") targetEntityId: String,
         @Body request: CampaignRuleOverrideDto,
     ): CampaignRuleOverrideDto
 
-    @DELETE("campaigns/{campaign_id}/rule-overrides/{target_entity_id}")
+    @DELETE("api/campaigns/{campaign_id}/rule-overrides/{target_entity_id}")
     suspend fun deleteRuleOverride(
         @Path("campaign_id") campaignId: String,
         @Path("target_entity_id") targetEntityId: String,

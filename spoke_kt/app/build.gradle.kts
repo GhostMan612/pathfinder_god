@@ -2,11 +2,29 @@
 // As Above, So Below. As Within, So Without.
 // The Future Dictates the Past and the Past is Always Present.
 // ============================================================
+// The `java` project extension shadows the java package inside this script,
+// so java.util.Properties must be imported rather than written out in full.
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+// WO-03: a debug build can point at a real hub without code edits. Put
+// PFGOD_HUB_URL=https://<hub address>:8000 in spoke_kt/local.properties
+// (gitignored). Absent means "" and the app keeps the emulator default.
+// Release builds always get "".
+val pfgodLocalProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+val pfgodDebugHubUrl: String = pfgodLocalProps.getProperty("PFGOD_HUB_URL", "").trim().also { value ->
+    require(value.none { it == '"' || it == '\\' || it == '$' }) {
+        "PFGOD_HUB_URL in local.properties must be a plain URL"
+    }
 }
 
 android {
@@ -20,11 +38,16 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "HUB_URL", "\"\"")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "HUB_URL", "\"$pfgodDebugHubUrl\"")
+        }
         release {
             isMinifyEnabled = false
+            buildConfigField("String", "HUB_URL", "\"\"")
         }
     }
 
@@ -44,6 +67,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

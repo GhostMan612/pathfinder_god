@@ -15,21 +15,31 @@ current Settings screen does not consume that discovery feed.
    `http://localhost:8000/health` returns JSON with `"status":"ok"`.
 3. For an emulator on the same computer, use `http://10.0.2.2:8000`.
    **10.0.2.2 does not point to your laptop from a physical phone.**
-4. On a phone connected to the same private Wi-Fi or laptop hotspot,
-   enter `http://<current-laptop-LAN-IP>:8000` in **Setup → Tether** and press
-   **CONNECT**. Allow inbound TCP 8000 in Windows Firewall (Private profile).
-5. Verify the connection status. Test `http://<current-laptop-LAN-IP>:8000/health`
+4. On a phone connected to the same private Wi-Fi or laptop hotspot, pair
+   over HTTPS as described in [Pair a phone](#pair-a-phone). Allow inbound TCP
+   8000 in Windows Firewall (Private profile).
+5. Verify the connection status. Test `https://<current-laptop-LAN-IP>:8000/health`
    in the phone's browser if the app cannot connect.
 
-The debug variant permits cleartext LAN HTTP for development (`http://<current-laptop-LAN-IP>:8000`).
-**Release builds require HTTPS**: they enforce release TLS pinned to the Hub's self-signed
-certificate (`https://<current-laptop-LAN-IP>:8000`), with `10.0.2.2` as the sole cleartext
-exception for emulator testing. To connect a release build:
-1. Ensure the Hub is running with TLS enabled (`PFGOD_TLS_ENABLED=true` in `hub/.env`, with
-   `hub-cert.pem` and `hub-key.pem` generated via `python hub/scripts/make_hub_cert.py`).
-2. Verify that the app's `HUB_CERT_PIN` in `HubTlsClient.kt` matches the SHA-256 SPKI pin
-   printed by `make_hub_cert.py`.
-3. Enter `https://<current-laptop-LAN-IP>:8000` in **Setup → Tether** and connect.
+Over plain HTTP the app sends its API key only to the emulator and loopback
+(`10.0.2.2`, `localhost`, `127.0.0.1`). A hub bound to a Wi-Fi address requires
+the key, so a physical phone pairs over HTTPS. Release builds allow cleartext only
+to `10.0.2.2`.
+
+## Pair a phone
+
+1. On the laptop, generate the cert for the hub's address:
+   `python hub/scripts/make_hub_cert.py --san <PFGOD_HOST address>`.
+2. Start the hub with `PFGOD_TLS_ENABLED=true` and the cert paths set
+   (see `hub/README.md`). The console shows `HUB_CERT_PIN = sha256/...`.
+3. In the app, open **Settings**, enter `https://<PFGOD_HOST address>:8000`,
+   the API key, and the logged pin under **Certificate Pin**, then **CONNECT**.
+4. A wrong pin fails the TLS handshake; an https Wi-Fi hub with no pin shows
+   "Enter the hub's certificate pin". Regenerating the cert changes the pin.
+5. Debug builds can start pointed at your hub: add
+   `PFGOD_HUB_URL=https://<PFGOD_HOST address>:8000` to `spoke_kt/local.properties`
+   (git-ignored). A URL saved in Settings still wins.
+
 Do not disable release network security to make a phone connect.
 
 ## Device smoke tests

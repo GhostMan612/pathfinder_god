@@ -20,11 +20,11 @@ jobs:
     name: Spoke - Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -47,11 +47,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: spoke-test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -70,40 +70,79 @@ jobs:
         # Compile androidTest sources in CI; only a connected device can run them.
         run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --console=plain
       - name: Upload debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pathfinder-god-debug-apk
           path: spoke_kt/app/build/outputs/apk/debug/*.apk
 
   hub-test:
-    name: Hub - Tests
+    name: Hub - Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.13 is what a fresh Windows install gets today; 3.14 is the image.
+        python-version: ['3.13', '3.14']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: '3.14'
+          python-version: ${{ matrix.python-version }}
           cache: 'pip'
       - name: Install dependencies
         working-directory: hub
+        # requirements.txt is the lock and already pins pytest, pytest-asyncio
+        # and httpx; nothing is installed beside it.
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-asyncio httpx
       - name: Run tests
         working-directory: hub
         # `python -m pytest` puts the hub package root on sys.path; the bare
         # pytest console script does not, so conftest could not import `app`.
+        # The keyless and LAN-peer tests (marker `keyless`, fixtures
+        # loopback_client / lan_client) run here with the rest: no flag needed.
         run: python -m pytest tests/ -v --tb=short
+
+  hub-test-gate:
+    # The ruleset on main requires a check named exactly "Hub - Tests". The
+    # matrix above reports one check per Python version, so this job reports
+    # the combined result under the required name.
+    name: Hub - Tests
+    needs: hub-test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every hub test leg to pass
+        run: |
+          echo "hub-test result: ${{ needs.hub-test.result }}"
+          test "${{ needs.hub-test.result }}" = "success"
+
+  hub-audit:
+    name: Hub - Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.14'
+      - name: Install pip-audit
+        run: |
+          python -m pip install --upgrade pip
+          pip install pip-audit==2.10.1
+      - name: Audit the lock for known vulnerabilities
+        # Fails the job on any advisory against a pinned package.
+        run: pip-audit -r hub/requirements.txt
 
   hub-lint:
     name: Hub - Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.14'
           cache: 'pip'
@@ -117,27 +156,70 @@ jobs:
         working-directory: hub
         run: ruff check app/ tests/
 
+  docker-smoke:
+    name: Docker Smoke (Hub)
+    runs-on: ubuntu-latest
+    needs: [hub-test]
+    env:
+      PFGOD_OLLAMA_PORT: '11450'
+      COMPOSE_FILES: -f docker-compose.yml -f .github/smoke/docker-compose.smoke.yml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Make a throwaway API key
+        # A fresh random key per run; only its SHA-256 reaches the hub.
+        run: |
+          set -euo pipefail
+          key="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$key"
+          echo "SMOKE_KEY=$key" >> "$GITHUB_ENV"
+          echo "PFGOD_API_KEY_SHA256=$(printf '%s' "$key" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "PFGOD_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "PFGOD_GID=$(id -g)" >> "$GITHUB_ENV"
+      - name: Build and start the hub with a stub Ollama
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          docker compose $COMPOSE_FILES up -d --build --wait --wait-timeout 240
+      - name: Probe /health and a keyed /campaign/list
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8000
+          code="$(curl -s -o /tmp/health.json -w '%{http_code}' "$base/health")"
+          cat /tmp/health.json; echo
+          test "$code" = 200 || { echo "::error::/health returned $code"; exit 1; }
+          code="$(curl -s -o /tmp/list.json -w '%{http_code}' -H "X-API-Key: $SMOKE_KEY" "$base/campaign/list")"
+          test "$code" = 200 || { echo "::error::keyed /campaign/list returned $code"; cat /tmp/list.json; exit 1; }
+          code="$(curl -s -o /dev/null -w '%{http_code}' "$base/campaign/list")"
+          test "$code" = 401 || { echo "::error::unkeyed /campaign/list returned $code, expected 401"; exit 1; }
+      - name: Show container logs
+        if: failure()
+        run: docker compose $COMPOSE_FILES logs --no-color
+      - name: Stop the stack
+        if: always()
+        run: docker compose $COMPOSE_FILES down -v
+
   docker-build:
     name: Docker Build & Push (Hub)
     runs-on: ubuntu-latest
-    needs: [hub-test]
+    # No image is pushed unless the same commit booted and answered in docker-smoke.
+    needs: [hub-test, hub-audit, docker-smoke]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Extract metadata for Hub
         id: meta-hub
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-hub
           tags: |
@@ -146,7 +228,7 @@ jobs:
             type=sha,prefix={{branch}}-
             type=raw,value=latest,enable={{is_default_branch}}
       - name: Build and push Hub image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: ./hub
           push: true
@@ -163,7 +245,7 @@ jobs:
     environment: production
     steps:
       - name: Deploy to server
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
@@ -183,6 +265,6 @@ jobs:
     steps:
       - name: Notify Discord
         if: env.DISCORD_WEBHOOK != ''
-        uses: sarisia/actions-status-discord@v1
+        uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443 # v1
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK }}

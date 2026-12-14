@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from app.agents.loot_generator import LootGeneratorAgent
 from app.agents.rules_lawyer import RulesLawyerAgent
 
+TEST_API_KEY = "pfg_test_key_12345"  # matches conftest.TEST_API_KEY
+
 VALID_LOOT = {
     "name": "Widow's Caress",
     "item_type": "weapon",
@@ -165,6 +167,7 @@ class TestLootRoute:
         )
         try:
             client = TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
+            client.headers["X-API-Key"] = TEST_API_KEY
             r = client.post("/generate/loot", json={"prompt": "gothic dagger"})
         finally:
             app.dependency_overrides.clear()

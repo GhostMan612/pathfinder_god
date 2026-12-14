@@ -26,7 +26,7 @@ from app.agents.processors import (
 from app.agents.solo_loop import SoloLoop
 from app.api.campaign import build_solo_loop
 from app.api.deps import get_repo
-from app.api.security import websocket_authorized
+from app.api.security import ws_access_ok
 from app.config import get_settings
 from app.db.repository import CampaignRepository
 from app.llm.orchestrator import LLMOrchestrator
@@ -139,9 +139,11 @@ def _stage_stream_event(stage: dict) -> StreamEvent:
 
 
 class SoloTurnStreamRequest(BaseModel):
-    campaign_id: int
+    # Bounds match the REST turn (WO-07, audit L6): the socket used to store a
+    # turn with any actor length and any campaign_id the REST route refused.
+    campaign_id: int = Field(..., ge=1, le=2147483647)
     action: str = Field(..., min_length=1, max_length=1000)
-    actor: str = "player"
+    actor: str = Field(default="player", min_length=1, max_length=60)
     seed: int | None = None
     supports_processors: bool = False
 
@@ -171,7 +173,7 @@ async def stream_endpoint(
             return
 
         if "action" in data and ("campaign_id" in data or data.get("type") == "turn"):
-            if not websocket_authorized(websocket):
+            if not ws_access_ok(websocket):
                 await websocket.send_json(
                     StreamEvent(type="error", message="Unauthorized.").model_dump()
                 )
@@ -180,8 +182,13 @@ async def stream_endpoint(
             try:
                 turn_req = SoloTurnStreamRequest(**data)
             except ValidationError as err:
+                fields = sorted({str(e["loc"][0]) for e in err.errors() if e.get("loc")})
                 await websocket.send_json(
-                    StreamEvent(type="error", message=f"Invalid turn request: {err}").model_dump()
+                    StreamEvent(
+                        type="error",
+                        code="invalid_request",
+                        message="Invalid turn request: " + ", ".join(fields),
+                    ).model_dump()
                 )
                 return
 
@@ -220,7 +227,7 @@ async def stream_endpoint(
                         ).model_dump()
                     )
                     return None
-                if not websocket_authorized(websocket):
+                if not ws_access_ok(websocket):
                     await _emit_turn_ws(
                         StreamEvent(
                             type="resume_error",
@@ -283,21 +290,39 @@ async def stream_endpoint(
         # longer mislabelled as an Ollama answer.
         await websocket.send_json(StreamEvent(type="start", backend="ollama").model_dump())
 
-        # Stream chunks
+        # Stream chunks, inside the same turn budget the solo loop uses
+        # (WO-07, audit M5): this was the one generation path with no
+        # wait_for at all, so a stalled model held the socket indefinitely.
         backend = "ollama"
-        async for backend, chunk in orchestrator.stream(
-            prompt=request.query,
-            edition=request.edition,
-            mode=request.mode,
-            history=request.history,
-            campaign_id=request.campaign_id,
-        ):
-            stage = orchestrator.take_stage_event()
-            if stage is not None:
-                await websocket.send_json(_stage_stream_event(stage).model_dump())
+
+        async def _stream_chunks() -> str:
+            last_backend = "ollama"
+            async for last_backend, chunk in orchestrator.stream(
+                prompt=request.query,
+                edition=request.edition,
+                mode=request.mode,
+                history=request.history,
+                campaign_id=request.campaign_id,
+            ):
+                stage = orchestrator.take_stage_event()
+                if stage is not None:
+                    await websocket.send_json(_stage_stream_event(stage).model_dump())
+                await websocket.send_json(
+                    StreamEvent(type="chunk", text=chunk, backend=last_backend).model_dump()
+                )
+            return last_backend
+
+        budget_s = get_settings().llm_turn_budget_s
+        try:
+            backend = await asyncio.wait_for(_stream_chunks(), timeout=budget_s)
+        except (TimeoutError, asyncio.TimeoutError):
+            logger.warning("ask stream exceeded its %.1fs budget", budget_s)
             await websocket.send_json(
-                StreamEvent(type="chunk", text=chunk, backend=backend).model_dump()
+                StreamEvent(
+                    type="error", code="timeout", message="The answer took too long."
+                ).model_dump()
             )
+            return
 
         stage = orchestrator.take_stage_event()
         if stage is not None:

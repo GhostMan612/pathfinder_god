@@ -6,10 +6,9 @@
 """
 Campaign API â€” REST endpoints for campaign state, notes, and continuity.
 """
+import asyncio
 import json
 import logging
-import os
-import tempfile
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -35,6 +34,7 @@ from app.api.security import (
     get_client_ip,
     require_auth,
 )
+from app.api.uploads import read_upload_capped, request_content_length
 from app.config import get_settings
 from app.db.portability import (
     PortabilityError,
@@ -202,6 +202,13 @@ def _campaign_state_response(state: dict) -> CampaignStateResponse:
         ],
         notes=state.get("notes") or [],
     )
+
+
+# Every party_members column except the sync tokens (WO-11).
+_EXPORT_PARTY_MEMBER_COLUMNS = (
+    "id, campaign_id, uuid, name, player_name, class, level, ancestry,"
+    " background, stats_json, revision, created_at, updated_at"
+)
 
 
 class CampaignExport(BaseModel):
@@ -419,7 +426,10 @@ async def export_campaign(
         items = [dict(r) for r in conn.execute("SELECT * FROM items WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         quests = [dict(r) for r in conn.execute("SELECT * FROM quests WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         sessions = [dict(r) for r in conn.execute("SELECT * FROM sessions WHERE campaign_id = ? ORDER BY session_num", (campaign_id,)).fetchall()]
-        party_members = [dict(r) for r in conn.execute("SELECT * FROM party_members WHERE campaign_id = ?", (campaign_id,)).fetchall()]
+        # WO-11: allow-listed columns. SELECT * also dumped the internal
+        # sync tokens idempotency_key / idempotency_hash. Import ignores
+        # party_members, so older exports that carry them still import.
+        party_members = [dict(r) for r in conn.execute(f"SELECT {_EXPORT_PARTY_MEMBER_COLUMNS} FROM party_members WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         notes = [dict(r) for r in conn.execute("SELECT * FROM session_notes WHERE campaign_id = ? ORDER BY created_at DESC", (campaign_id,)).fetchall()]
         decisions = [dict(r) for r in conn.execute("SELECT * FROM player_decisions WHERE campaign_id = ? ORDER BY created_at DESC", (campaign_id,)).fetchall()]
         # Solo-play state (OD-A): the JSON export used to drop these six
@@ -995,25 +1005,26 @@ async def import_campaign_database(
         action="import",
         ip=get_client_ip(request) if request else "unknown",
     )
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="empty upload")
-    if len(content) > 200 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="campaign file too large")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".db") as handle:
-        handle.write(content)
-        temp_path = handle.name
+    # WO-08 (audit M7): stream to $PFGOD_DATA_DIR/tmp with a cap instead of
+    # reading the whole body into memory, and run the SQLite work (integrity
+    # check + import) in a worker thread, off the event loop.
+    temp_path = await read_upload_capped(
+        file,
+        get_settings().import_max_bytes,
+        content_length=request_content_length(request),
+    )
     try:
-        result = import_campaign_db(
+        result = await asyncio.to_thread(
+            import_campaign_db,
             repo,
-            temp_path,
+            str(temp_path),
             campaign_id=campaign_id,
             replace_existing=replace_existing,
         )
     except PortabilityError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
-        os.unlink(temp_path)
+        temp_path.unlink(missing_ok=True)
     return CampaignImportResponse(**result)
 
 
@@ -1068,18 +1079,21 @@ async def import_character_database(
         action="import",
         ip=get_client_ip(request) if request else "unknown",
     )
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="empty upload")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".db") as handle:
-        handle.write(content)
-        temp_path = handle.name
+    # Same cap and off-loop import as the campaign file (WO-08); this route
+    # used to have no size limit at all.
+    temp_path = await read_upload_capped(
+        file,
+        get_settings().import_max_bytes,
+        content_length=request_content_length(request),
+    )
     try:
-        result = import_character_db(repo, campaign_id, temp_path)
+        result = await asyncio.to_thread(
+            import_character_db, repo, campaign_id, str(temp_path)
+        )
     except PortabilityError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
-        os.unlink(temp_path)
+        temp_path.unlink(missing_ok=True)
     return CharacterImportResponse(**result)
 
 
@@ -1250,7 +1264,8 @@ async def sync_campaign_party_member(
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
 ) -> PartySyncResponse:
-    return _handle_party_sync(campaign_id, member, repo)
+    # WO-09: the repo work blocks on SQLite locks; keep it off the loop.
+    return await asyncio.to_thread(_handle_party_sync, campaign_id, member, repo)
 
 
 @router.post("/party/sync", response_model=PartySyncResponse)
@@ -1260,7 +1275,8 @@ async def sync_party_member_legacy(
     repo: CampaignRepository = Depends(get_repo),
     user: dict = Depends(require_auth),
 ) -> PartySyncResponse:
-    return _handle_party_sync(campaign_id, member, repo)
+    # WO-09: the repo work blocks on SQLite locks; keep it off the loop.
+    return await asyncio.to_thread(_handle_party_sync, campaign_id, member, repo)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -1319,6 +1335,9 @@ class TurnResponse(BaseModel):
     seed: int
     source: str = "fallback"
     kind: str = "other"
+    # "ollama" when the model narrated; "offline" means built-in text, so a
+    # client can show that the GM is offline (WO-06).
+    backend: str = "offline"
 
 
 class CampaignEncounterResponse(BaseModel):

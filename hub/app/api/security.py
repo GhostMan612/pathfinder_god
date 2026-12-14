@@ -5,10 +5,13 @@
 
 """
 Security middleware and authentication for production FastAPI deployment.
-Includes JWT authentication, API key validation, rate limiting, and security headers.
+Includes the hub's single access rule (API key, or loopback when keyless),
+rate limiting, and security headers. There is no JWT path: the hub issues
+no tokens, so a Bearer value is read as an API key.
 """
 from __future__ import annotations
 
+import enum
 import hashlib
 import ipaddress
 import logging
@@ -18,10 +21,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
-import jwt
-from fastapi import Depends, HTTPException, Request, Response, WebSocket
-from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import HTTPException, Request, Response, WebSocket, WebSocketException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp
 
@@ -29,7 +31,6 @@ from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-ALGORITHM = "HS256"
 API_KEY_HEADER_NAME = "X-API-Key"
 AUTHORIZATION_HEADER = "Authorization"
 
@@ -43,51 +44,109 @@ def verify_api_key(api_key: str, hashed: str) -> bool:
     return secrets.compare_digest(hash_api_key(api_key), hashed)
 
 
-def websocket_authorized(websocket: WebSocket) -> bool:
-    """Websocket auth, enforced only when a key is configured.
+class AccessDecision(enum.Enum):
+    """Outcome of the one access rule every route goes through."""
 
-    HTTP Depends helpers cannot be reused on a WebSocket scope, and keyless
-    local installs are a supported mode. When the operator has configured a
-    key, state-changing websocket frames must present it as X-API-Key, a
-    bearer token, or the ``api_key`` query parameter.
+    ALLOW = "allow"
+    DENY_401 = "deny_401"  # credentials missing or not a valid key
+    DENY_403 = "deny_403"  # keyless hub, caller is not this machine
+
+
+KEYLESS_LAN_DETAIL = "LAN access needs PFGOD_API_KEY_SHA256"
+AUTH_REQUIRED_DETAIL = "Invalid authentication credentials"
+
+
+def is_loopback_host(host: str | None) -> bool:
+    """True for 127.0.0.0/8 and ::1 (the emulator arrives as loopback too)."""
+    if not host:
+        return False
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def presented_key(headers, query_params=None) -> str:
+    """The key a caller presented: X-API-Key, else ``Bearer <key>``.
+
+    A Bearer value is an API key, never a JWT: the hub issues no tokens.
+    ``query_params`` is read only for websockets, whose browser API cannot
+    set headers; HTTP keys never travel in URLs.
     """
-    expected = (get_settings().api_key_sha256 or "").strip()
-    if not expected:
-        return True
-    key = (
-        websocket.headers.get(API_KEY_HEADER_NAME)
-        or websocket.query_params.get("api_key")
-        or ""
-    )
-    auth = websocket.headers.get(AUTHORIZATION_HEADER) or ""
-    if not key and auth.lower().startswith("bearer "):
-        key = auth[7:].strip()
-    return bool(key) and verify_api_key(key, expected)
-
-
-def _require_secret_key(settings: Settings) -> str:
-    key = settings.secret_key or ""
-    if len(key) < 32:
-        raise RuntimeError("PFGOD_SECRET_KEY must be at least 32 characters")
+    key = headers.get(API_KEY_HEADER_NAME) or ""
+    if not key:
+        auth = headers.get(AUTHORIZATION_HEADER) or ""
+        if auth.lower().startswith("bearer "):
+            key = auth[7:].strip()
+    if not key and query_params is not None:
+        key = query_params.get("api_key") or ""
     return key
 
 
-def decode_token(token: str, settings: Settings | None = None) -> dict:
-    if settings is None:
-        settings = get_settings()
+def access_decision(
+    client_host: str | None,
+    api_key: str,
+    settings: Settings,
+) -> AccessDecision:
+    """The single access rule (WO-01).
 
-    _require_secret_key(settings)
-    try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
-        if payload.get("type") != "access":
-            raise HTTPException(status_code=401, detail="Invalid token type")
-        return payload
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except HTTPException:
-        raise
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+    - Key configured: a valid key is required, from any peer.
+    - No key configured: only this machine's loopback gets in; every other
+      peer is refused with 403 so a fresh install is never open to the LAN.
+    """
+    expected = (settings.api_key_sha256 or "").strip()
+    if expected:
+        if api_key and verify_api_key(api_key, expected):
+            return AccessDecision.ALLOW
+        return AccessDecision.DENY_401
+    if is_loopback_host(client_host):
+        return AccessDecision.ALLOW
+    return AccessDecision.DENY_403
+
+
+def _principal(api_key: str, decision: AccessDecision) -> dict:
+    if api_key and decision is AccessDecision.ALLOW and (get_settings().api_key_sha256 or "").strip():
+        return {"type": "api_key", "key": api_key[:8] + "..."}
+    return {"type": "local"}
+
+
+async def require_access(conn: HTTPConnection) -> dict:
+    """FastAPI dependency for HTTP and websocket routes alike.
+
+    Raises 401/403 on HTTP; on a websocket it closes the handshake with
+    1008 before the endpoint's accept() runs.
+    """
+    is_ws = conn.scope.get("type") == "websocket"
+    key = presented_key(conn.headers, conn.query_params if is_ws else None)
+    client_host = conn.client.host if conn.client else None
+    decision = access_decision(client_host, key, get_settings())
+    if decision is AccessDecision.ALLOW:
+        return _principal(key, decision)
+    if is_ws:
+        raise WebSocketException(code=1008, reason="authentication required")
+    if decision is AccessDecision.DENY_403:
+        raise HTTPException(status_code=403, detail=KEYLESS_LAN_DETAIL)
+    raise HTTPException(
+        status_code=401,
+        detail=AUTH_REQUIRED_DETAIL,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+# Existing `Depends(require_auth)` call sites keep working unchanged.
+require_auth = require_access
+
+
+def ws_access_ok(websocket: WebSocket) -> bool:
+    """The same rule for code that checks a websocket by hand."""
+    key = presented_key(websocket.headers, getattr(websocket, "query_params", None))
+    peer = getattr(websocket, "client", None)
+    client_host = peer.host if peer else None
+    return access_decision(client_host, key, get_settings()) is AccessDecision.ALLOW
+
+
+# Kept as a name for older imports; it is the shared rule now.
+websocket_authorized = ws_access_ok
 
 
 class RateLimiter:
@@ -149,57 +208,6 @@ _api_rate_limiter = RateLimiter(requests=100, window_seconds=60)
 _auth_rate_limiter = RateLimiter(requests=10, window_seconds=300)
 
 
-security = HTTPBearer(auto_error=False)
-api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
-
-
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    api_key: str | None = Depends(api_key_header),
-    settings: Settings = Depends(get_settings)
-) -> dict:
-    """Extract and validate user identity from JWT or API key."""
-    
-    if api_key:
-        # This used to be `if api_key.startswith("pfg_"): return ...`, so any
-        # string beginning with pfg_ authenticated as a valid principal.
-        # The hash check below replaced it; verify_api_key is live here and
-        # in the face/voice websocket auth paths, and /campaign/export is
-        # now gated by require_auth.
-        expected = (settings.api_key_sha256 or "").strip()
-        if not expected:
-            raise HTTPException(
-                status_code=401,
-                detail="API-key authentication is not configured",
-            )
-        if verify_api_key(api_key, expected):
-            return {"type": "api_key", "key": api_key[:8] + "..."}
-        raise HTTPException(status_code=403, detail="Invalid API key")
-    
-    if credentials:
-        try:
-            payload = decode_token(credentials.credentials)
-            return {
-                "type": "jwt",
-                "sub": payload.get("sub"),
-                "exp": payload.get("exp"),
-                "token_type": payload.get("type", "access")
-            }
-        except HTTPException:
-            pass
-    
-    raise HTTPException(
-        status_code=401,
-        detail="Invalid authentication credentials",
-        headers={"WWW-Authenticate": "Bearer"}
-    )
-
-
-async def require_auth(user: dict = Depends(get_current_user)) -> dict:
-    """Dependency that requires authentication."""
-    return user
-
-
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Rate limiting middleware with configurable limits."""
     
@@ -208,7 +216,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.limiter = RateLimiter(requests=requests_per_minute, window_seconds=60)
     
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if request.url.path in ("/health", "/ready", "/metrics"):
+        # /ready is no longer exempt (WO-08): it caches its Ollama probe and
+        # needs the key, so a scraper gets the same budget as any client.
+        if request.url.path in ("/health", "/metrics"):
             return await call_next(request)
         
         client_ip = request.client.host if request.client else "unknown"
@@ -269,9 +279,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 def allowed_local_hosts(settings: Settings | None = None) -> set[str]:
     """Hostnames a browser or native client may address this hub by.
 
-    Fixed set: the loopback names, the emulator's host loopback, and the
-    configured bind host when it is a real dialable address (a bare
-    ``0.0.0.0``/``::`` bind is not one — no browser can navigate to it).
+    The loopback names, the emulator's host loopback, the configured bind
+    host when it is a real dialable address (a bare ``0.0.0.0``/``::`` bind
+    is not one), and every name listed in PFGOD_ALLOWED_HOSTS (an mDNS
+    ``.local`` name or a Tailscale address, for instance).
     """
     if settings is None:
         settings = get_settings()
@@ -279,24 +290,8 @@ def allowed_local_hosts(settings: Settings | None = None) -> set[str]:
     bind_host = (settings.host or "").strip().strip("[]").lower()
     if bind_host and bind_host not in ("0.0.0.0", "::", "*"):
         hosts.add(bind_host)
+    hosts.update(getattr(settings, "allowed_hosts", []) or [])
     return hosts
-
-
-def _is_local_ip_literal(host: str) -> bool:
-    """True when `host` is a loopback or private-network IP literal.
-
-    The /play face may be opened via the laptop's LAN IP, which is never
-    the configured bind host (the default bind is 0.0.0.0), so a bare
-    exact-set check would 403 the hub's own dashboard. A private IP
-    literal cannot be a rebinding origin: the attack's Origin/Host are
-    always the attacker's DNS name, never an IP literal, and a page served
-    from a public IP is rejected because public literals are not local.
-    """
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return bool(addr.is_loopback or addr.is_private or addr.is_link_local)
 
 
 def _hostname_from_origin(origin: str) -> str | None:
@@ -325,6 +320,137 @@ def _hostname_from_host_header(value: str) -> str | None:
     return host.rstrip(".").lower() or None
 
 
+class ClientNetworkMiddleware:
+    """Client allow-list by peer address (WO-02).
+
+    Outermost middleware, pure ASGI so it covers HTTP and websockets alike.
+    Loopback peers always pass. When PFGOD_ALLOWED_CLIENT_CIDRS is set, any
+    other peer must fall inside one of those networks or it gets 403 (HTTP)
+    or a 1008 close (websocket) before anything else runs. When the list is
+    empty, every peer passes here and the API key decides. The list never
+    replaces the key: require_access still runs behind it.
+
+    The peer address is the TCP peer from the ASGI scope. X-Forwarded-For is
+    never read: any client can write it.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    @staticmethod
+    def client_allowed(client_host: str | None, cidrs: list[str]) -> bool:
+        if not cidrs:
+            return True
+        if is_loopback_host(client_host):
+            return True
+        try:
+            addr = ipaddress.ip_address((client_host or "").strip("[]"))
+        except ValueError:
+            return False
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        return any(addr in ipaddress.ip_network(cidr, strict=False) for cidr in cidrs)
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        client_host = client[0] if client else None
+        if self.client_allowed(client_host, get_settings().allowed_client_cidrs):
+            await self.app(scope, receive, send)
+            return
+        logger.warning("Refused %s from %s: not in PFGOD_ALLOWED_CLIENT_CIDRS", scope.get("path"), client_host)
+        if scope["type"] == "websocket":
+            await receive()
+            await send({"type": "websocket.close", "code": 1008, "reason": "Client not allowed"})
+            return
+        body = b'{"detail":"Client address not allowed"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    [b"content-type", b"application/json"],
+                    [b"content-length", str(len(body)).encode("latin-1")],
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+class WebSocketLimiter:
+    """Open-socket and connect-rate bookkeeping per socket address (WO-07).
+
+    RateLimitMiddleware is HTTP-only (BaseHTTPMiddleware never sees the
+    websocket scope), so 150 sockets from one address all got in while plain
+    requests were already being refused. Keys are the TCP peer address from
+    the ASGI scope only; no header ever chooses the bucket.
+    """
+
+    def __init__(self) -> None:
+        self._open: dict[str, int] = {}
+        self._connects: dict[str, list[float]] = {}
+
+    def clear(self) -> None:
+        self._open.clear()
+        self._connects.clear()
+
+    def try_acquire(self, key: str, max_open: int, per_minute: int) -> bool:
+        now = time.monotonic()
+        recent = [t for t in self._connects.get(key, []) if now - t < 60.0]
+        if self._open.get(key, 0) >= max_open or len(recent) >= per_minute:
+            if recent:
+                self._connects[key] = recent
+            else:
+                self._connects.pop(key, None)
+            return False
+        recent.append(now)
+        self._connects[key] = recent
+        self._open[key] = self._open.get(key, 0) + 1
+        return True
+
+    def release(self, key: str) -> None:
+        remaining = self._open.get(key, 0) - 1
+        if remaining > 0:
+            self._open[key] = remaining
+        else:
+            self._open.pop(key, None)
+
+
+_ws_limiter = WebSocketLimiter()
+
+
+class WebSocketLimitMiddleware:
+    """Cap websockets per socket address: PFGOD_WS_MAX_PER_IP open at once and
+    PFGOD_WS_CONNECTS_PER_MIN new connections a minute. Over either limit the
+    socket is closed with 1013 (try again later) before it is accepted.
+    Pure ASGI, so the HTTP limiter stays exactly as it was.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "websocket":
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        key = client[0] if client else "unknown"
+        settings = get_settings()
+        if not _ws_limiter.try_acquire(
+            key, settings.ws_max_per_ip, settings.ws_connects_per_min
+        ):
+            logger.warning("Refused websocket %s from %s: over the per-address limit", scope.get("path"), key)
+            await receive()
+            await send({"type": "websocket.close", "code": 1013, "reason": "Too many connections"})
+            return
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _ws_limiter.release(key)
+
+
 class OriginHostValidationMiddleware:
     """DNS-rebinding gate (MB1-M1, audit #22): reject browser requests from
     foreign origins before any tool or LLM work runs.
@@ -339,9 +465,14 @@ class OriginHostValidationMiddleware:
     Rules, per request:
     - No Origin header -> allowed. The native spoke sends none, Command
       Center is requests-based, curl sends none.
-    - Origin present -> its hostname must be in the allowlist or be a
-      local IP literal, else 403. ``"null"`` and unparseable origins are
-      rejected.
+    - Origin present -> its hostname must be in allowed_local_hosts(), else
+      403. ``"null"`` and unparseable origins are rejected.
+
+    Private IP literals used to pass as a group (audit M4). That let a page
+    served from any private address (a router admin page, another laptop's
+    dev server) drive the hub, while legitimate names like a ``.local``
+    record or a Tailscale address were turned away. Now only the bind host
+    and names listed in PFGOD_ALLOWED_HOSTS pass, besides loopback.
     - Host present -> same check, as the backstop for clients that send no
       Origin. Absent Host is allowed (uvicorn always sets one in practice).
 
@@ -352,12 +483,20 @@ class OriginHostValidationMiddleware:
 
     def __init__(self, app: ASGIApp, allowed_hosts: set[str] | None = None):
         self.app = app
-        self.allowed_hosts = allowed_hosts if allowed_hosts is not None else allowed_local_hosts()
+        # None means "read the settings on each request", so a changed
+        # PFGOD_ALLOWED_HOSTS or bind host is honoured without a rebuild.
+        self._fixed_hosts = allowed_hosts
+
+    @property
+    def allowed_hosts(self) -> set[str]:
+        if self._fixed_hosts is not None:
+            return self._fixed_hosts
+        return allowed_local_hosts()
 
     def _hostname_allowed(self, host: str | None) -> bool:
         if host is None:
             return False
-        return host in self.allowed_hosts or _is_local_ip_literal(host)
+        return host in self.allowed_hosts
 
     def _origin_allowed(self, origin: str | None) -> bool:
         if origin is None or not origin.strip():
@@ -605,14 +744,51 @@ def get_audit_logger() -> AuditLogger:
     return audit_logger
 
 
+def _trusted_proxy_networks(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    networks = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid PFGOD_TRUSTED_PROXIES entry")
+    return networks
+
+
+def _in_networks(address: str, networks) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(ip in network for network in networks)
+
+
 def get_client_ip(request: Request) -> str:
-    """Extract client IP from request."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "unknown"
+    """The client address for audit logs (WO-11).
+
+    The socket peer, always, unless that peer is a configured trusted proxy
+    (PFGOD_TRUSTED_PROXIES). Only then is X-Forwarded-For read, from the
+    right, skipping trusted hops, so a client cannot choose the address that
+    gets logged by sending the header itself. Audit logging only: rate
+    limits and access rules use the socket peer and never this header.
+    """
+    peer = request.client.host if request.client else None
+    if not peer:
+        return "unknown"
+    networks = _trusted_proxy_networks(get_settings().trusted_proxies)
+    if not networks or not _in_networks(peer, networks):
+        return peer
+    forwarded = request.headers.get("X-Forwarded-For") or ""
+    for hop in reversed([h.strip() for h in forwarded.split(",") if h.strip()]):
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            return peer
+        if not _in_networks(hop, networks):
+            return hop
+    return peer
 
 
 def create_error_response(
@@ -637,10 +813,15 @@ def create_error_response(
 __all__ = [
     "hash_api_key",
     "verify_api_key",
-    "websocket_authorized",
-    "decode_token",
-    "get_current_user",
+    "AccessDecision",
+    "access_decision",
+    "is_loopback_host",
+    "ClientNetworkMiddleware",
+    "presented_key",
+    "require_access",
     "require_auth",
+    "ws_access_ok",
+    "websocket_authorized",
     "RateLimiter",
     "RateLimitMiddleware",
     "_api_rate_limiter",

@@ -348,6 +348,11 @@
     <string name="settings_hub_api_key">Hub API Key (optional)</string>
     <string name="settings_hub_api_key_placeholder">Paste X-API-Key</string>
     <string name="settings_hub_api_key_hint">Stored securely in Android Keystore. Excluded from backups.</string>
+    <string name="settings_hub_cert_pin">Certificate Pin</string>
+    <string name="settings_hub_cert_pin_placeholder">sha256/…</string>
+    <string name="settings_hub_cert_pin_hint">Copy the HUB_CERT_PIN line the hub prints at startup. Needed for HTTPS on Wi-Fi; leave blank to keep the saved pin.</string>
+    <string name="settings_hub_cert_pin_invalid">The pin must look like sha256/ followed by 43 characters and =.</string>
+    <string name="settings_hub_cert_pin_required">Enter the hub\'s certificate pin</string>
     <string name="settings_hub_key_active">API Key Active</string>
     <string name="settings_hub_replace_key">Replace Key</string>
     <string name="settings_hub_clear_key">Clear Key</string>

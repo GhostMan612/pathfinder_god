@@ -5,6 +5,7 @@
 
 """Map Generator API — LLM + dual-layer Pillow rendering."""
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -226,14 +227,21 @@ async def generate_map(
             loot = c_loot
 
     try:
-        result = await agent.build(
-            request.prompt,
-            grid_enabled=request.grid_enabled,
-            heroes=heroes,
-            monsters=monsters,
-            npcs=npcs,
-            loot=loot,
+        # WO-07: one turn budget for the whole build, retries included.
+        result = await asyncio.wait_for(
+            agent.build(
+                request.prompt,
+                grid_enabled=request.grid_enabled,
+                heroes=heroes,
+                monsters=monsters,
+                npcs=npcs,
+                loot=loot,
+            ),
+            timeout=settings.llm_turn_budget_s,
         )
+    except (TimeoutError, asyncio.TimeoutError):
+        logger.warning("map build exceeded its %.1fs budget", settings.llm_turn_budget_s)
+        raise HTTPException(status_code=504, detail="Generation timed out") from None
     except Exception:
         # Never echo the exception text to the client: it carries filesystem
         # paths, library versions and model output fragments.

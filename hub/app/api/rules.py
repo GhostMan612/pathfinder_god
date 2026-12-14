@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_repo
-from app.api.security import require_auth
 from app.db.repository import CampaignRepository
 from app.rag import misslog
 from app.rag.fetch_one import fetch_one
@@ -70,7 +69,9 @@ class MissedQuery(BaseModel):
 class MissedBatch(BaseModel):
     # Bounded: the batch was parsed whole before the [:200] slice, and each
     # entry costs a synchronous open/write/close on the event loop.
-    queries: list[MissedQuery] = Field(..., max_length=200)
+    # 50 per request (WO-08): with the size cap, a bigger batch only rotates
+    # the log faster.
+    queries: list[MissedQuery] = Field(..., max_length=50)
 
 
 class MissedReportResponse(BaseModel):
@@ -94,7 +95,6 @@ class MissedListResponse(BaseModel):
 @router.post("/fetch", response_model=RuleHit)
 async def fetch_missing_rule(
     body: FetchRequest,
-    user: dict = Depends(require_auth),
 ) -> RuleHit:
     """On-demand scrape: fetch one missing term into the DB, permanently.
 
@@ -110,7 +110,10 @@ async def fetch_missing_rule(
     """
     hit = await fetch_one(body.q, body.edition)
     if hit is None:
-        misslog.log_miss(body.q, body.edition, source="fetch")
+        try:
+            misslog.log_miss(body.q, body.edition, source="fetch")
+        except misslog.MissLogError:
+            pass  # already logged; the 404 below is still the right answer
         raise HTTPException(
             status_code=404,
             detail="Not found and not fetchable right now — queued for backfill.",
@@ -128,9 +131,12 @@ async def fetch_missing_rule(
 async def report_missed(body: MissedBatch) -> MissedReportResponse:
     """Drain a Spoke offline miss queue into data/misses.jsonl."""
     n = 0
-    for item in body.queries[:200]:
-        misslog.log_miss(item.q, item.edition, source="spoke-queue")
-        n += 1
+    try:
+        for item in body.queries:
+            misslog.log_miss(item.q, item.edition, source="spoke-queue")
+            n += 1
+    except misslog.MissLogError:
+        raise HTTPException(status_code=503, detail="miss log unavailable") from None
     return MissedReportResponse(queued=n)
 
 
