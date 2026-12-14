@@ -744,14 +744,51 @@ def get_audit_logger() -> AuditLogger:
     return audit_logger
 
 
+def _trusted_proxy_networks(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    networks = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid PFGOD_TRUSTED_PROXIES entry")
+    return networks
+
+
+def _in_networks(address: str, networks) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(ip in network for network in networks)
+
+
 def get_client_ip(request: Request) -> str:
-    """Extract client IP from request."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "unknown"
+    """The client address for audit logs (WO-11).
+
+    The socket peer, always, unless that peer is a configured trusted proxy
+    (PFGOD_TRUSTED_PROXIES). Only then is X-Forwarded-For read, from the
+    right, skipping trusted hops, so a client cannot choose the address that
+    gets logged by sending the header itself. Audit logging only: rate
+    limits and access rules use the socket peer and never this header.
+    """
+    peer = request.client.host if request.client else None
+    if not peer:
+        return "unknown"
+    networks = _trusted_proxy_networks(get_settings().trusted_proxies)
+    if not networks or not _in_networks(peer, networks):
+        return peer
+    forwarded = request.headers.get("X-Forwarded-For") or ""
+    for hop in reversed([h.strip() for h in forwarded.split(",") if h.strip()]):
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            return peer
+        if not _in_networks(hop, networks):
+            return hop
+    return peer
 
 
 def create_error_response(

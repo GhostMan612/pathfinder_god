@@ -204,6 +204,13 @@ def _campaign_state_response(state: dict) -> CampaignStateResponse:
     )
 
 
+# Every party_members column except the sync tokens (WO-11).
+_EXPORT_PARTY_MEMBER_COLUMNS = (
+    "id, campaign_id, uuid, name, player_name, class, level, ancestry,"
+    " background, stats_json, revision, created_at, updated_at"
+)
+
+
 class CampaignExport(BaseModel):
     """Complete campaign export for backup/transfer."""
     campaign: dict
@@ -419,7 +426,10 @@ async def export_campaign(
         items = [dict(r) for r in conn.execute("SELECT * FROM items WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         quests = [dict(r) for r in conn.execute("SELECT * FROM quests WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         sessions = [dict(r) for r in conn.execute("SELECT * FROM sessions WHERE campaign_id = ? ORDER BY session_num", (campaign_id,)).fetchall()]
-        party_members = [dict(r) for r in conn.execute("SELECT * FROM party_members WHERE campaign_id = ?", (campaign_id,)).fetchall()]
+        # WO-11: allow-listed columns. SELECT * also dumped the internal
+        # sync tokens idempotency_key / idempotency_hash. Import ignores
+        # party_members, so older exports that carry them still import.
+        party_members = [dict(r) for r in conn.execute(f"SELECT {_EXPORT_PARTY_MEMBER_COLUMNS} FROM party_members WHERE campaign_id = ?", (campaign_id,)).fetchall()]
         notes = [dict(r) for r in conn.execute("SELECT * FROM session_notes WHERE campaign_id = ? ORDER BY created_at DESC", (campaign_id,)).fetchall()]
         decisions = [dict(r) for r in conn.execute("SELECT * FROM player_decisions WHERE campaign_id = ? ORDER BY created_at DESC", (campaign_id,)).fetchall()]
         # Solo-play state (OD-A): the JSON export used to drop these six

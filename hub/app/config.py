@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # WO-09: every hub SQLite connection waits this long for a lock
     # (PRAGMA busy_timeout) before answering 'database busy'.
     sqlite_busy_ms: int = 15000
+    # WO-11: comma-separated CIDRs of reverse proxies whose X-Forwarded-For
+    # the audit log may read. Empty (the default) means none: the client IP is
+    # always the socket peer. Never used for rate limits or allow-lists.
+    trusted_proxies: str = ""
 
     # --- LLM gateway / queue ---
     # One resident model on the laptop: the semaphore serializes generations.
